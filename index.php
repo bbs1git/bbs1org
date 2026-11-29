@@ -2711,6 +2711,7 @@ function floor_live_position(int $topic_id, int $floor): int
 }
 function apply_reply_floors(array $replies, array $topic, int $page, int $size, bool $reply_desc): array
 {
+    if (!$replies) return $replies;
     $off = ($page - 1) * $size;
     $del_index = topic_floor_index((int)$topic['id']);
     foreach ($replies as $i => $reply) {
