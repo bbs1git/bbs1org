@@ -68,6 +68,24 @@ final class Admin
             $raw = trim((string)($_POST[$key] ?? ''));
             $values[$key] = $raw === '' ? $default : (string)(min($max, max($min, (float)$raw)));
         }
+        $mail_host = cut(trim((string)($_POST['mail_host'] ?? '')), 190);
+        if ($mail_host !== '' && preg_match('/^[A-Za-z0-9.\-\[\]:]{1,190}$/', $mail_host) !== 1) err('邮件服务器地址格式不正确');
+        $mail_from = cut(trim((string)($_POST['mail_from'] ?? '')), 190);
+        if ($mail_from !== '' && !filter_var($mail_from, FILTER_VALIDATE_EMAIL)) err('系统发件邮箱格式不正确');
+        $mail_reply_to = cut(trim((string)($_POST['mail_reply_to'] ?? '')), 190);
+        if ($mail_reply_to !== '' && !filter_var($mail_reply_to, FILTER_VALIDATE_EMAIL)) err('系统回复邮箱格式不正确');
+        $values['mail_host'] = $mail_host;
+        $values['mail_port'] = (string)max(1, min(65535, (int)($_POST['mail_port'] ?? 465)));
+        $mail_secure = (string)($_POST['mail_secure'] ?? 'ssl');
+        $values['mail_secure'] = in_array($mail_secure, ['ssl', 'tls', 'none'], true) ? $mail_secure : 'ssl';
+        $values['mail_username'] = cut(trim((string)($_POST['mail_username'] ?? '')), 190);
+        $values['mail_from'] = $mail_from;
+        $values['mail_from_name'] = cut(trim((string)($_POST['mail_from_name'] ?? '')), 120);
+        $values['mail_reply_to'] = $mail_reply_to;
+        $values['mail_timeout_seconds'] = (string)max(3, min(120, (int)($_POST['mail_timeout_seconds'] ?? 15)));
+        $mail_password = (string)($_POST['mail_password'] ?? '');
+        if (isset($_POST['mail_clear_password'])) $values['mail_password'] = '';
+        elseif ($mail_password !== '') $values['mail_password'] = cut($mail_password, 255);
         save_settings_values($values);
     }
 
@@ -140,6 +158,14 @@ final class Admin
             set_flash('AI 调用日志已清空');
             go(admin_url(['tab' => 'settings'] + ((string)($_POST['ai_log_return'] ?? '') === 'view' ? ['ai_log' => 'view'] : [])));
         }
+        if ((string)($_POST['mail_log_action'] ?? '') === 'clear') {
+            try {
+                q("DELETE FROM app_mail_logs");
+            } catch (\Throwable) {
+            }
+            set_flash('邮件发送日志已清空');
+            go(admin_url(['tab' => 'settings'] + ((string)($_POST['mail_log_return'] ?? '') === 'view' ? ['mail_log' => 'view'] : [])));
+        }
         if (isset($_POST['clear_opcache'])) {
             self::clear_opcache_cache();
             set_flash('OPcache已清理');
@@ -195,6 +221,16 @@ final class Admin
             'ai_temperature' => ['label' => 'AI 温度', 'type' => 'number', 'min' => 0, 'max' => 2, 'step' => 'any', 'required' => false, 'help' => '默认 0.7。控制回答的随机性：越低越稳定精准，越高越发散有创意。'],
             'ai_max_tokens' => ['label' => 'AI 单次最大输出', 'type' => 'number', 'min' => 1, 'max' => 200000, 'required' => false, 'help' => '默认 16384，只限制上限不增加费用；超过所用模型上限时部分接口会报错，可按模型调整。'],
             'ai_timeout_seconds' => ['label' => 'AI 请求超时（秒）', 'type' => 'number', 'min' => 1, 'max' => 300, 'required' => false, 'help' => '默认 30 秒。'],
+            'mail_host' => ['label' => '邮件 SMTP 服务器', 'help' => '如 smtp.qq.com、smtp.163.com。填写后站点统一邮件服务可用，插件邮件也统一从这里发送。'],
+            'mail_port' => ['label' => '邮件 SMTP 端口', 'type' => 'number', 'min' => 1, 'max' => 65535, 'help' => 'SSL 常用 465，STARTTLS 常用 587。'],
+            'mail_secure' => ['label' => '邮件加密方式', 'type' => 'select', 'options' => ['ssl' => 'SSL（一般用 465 端口）', 'tls' => 'STARTTLS（一般用 587 端口）', 'none' => '不加密']],
+            'mail_username' => ['label' => '邮件 SMTP 用户名', 'help' => '通常为完整邮箱地址；不需要认证时留空。'],
+            'mail_password' => ['label' => '邮件 SMTP 密码 / 授权码', 'type' => 'password', 'required' => false, 'value' => '', 'help' => '已保存时留空表示不修改；可使用下方选项清除。'],
+            'mail_clear_password' => ['label' => '清除已保存的邮件 SMTP 密码', 'type' => 'checkbox'],
+            'mail_from' => ['label' => '系统发件邮箱', 'type' => 'email', 'required' => false, 'help' => '留空时优先使用 SMTP 用户名；都未填写时使用站点域名生成 no-reply 地址。'],
+            'mail_from_name' => ['label' => '系统发件人名称', 'required' => false, 'help' => '留空时使用站点名称。'],
+            'mail_reply_to' => ['label' => '系统回复邮箱', 'type' => 'email', 'required' => false, 'help' => '收件人点击回复时使用的地址；留空则不额外设置。'],
+            'mail_timeout_seconds' => ['label' => '邮件连接超时（秒）', 'type' => 'number', 'min' => 3, 'max' => 120, 'help' => '默认 15 秒。'],
         ];
         $tools = '<div class="settings-tool-card"><div><strong>清理OPcache</strong><span>刷新已编译脚本缓存，适合代码更新后手动触发。</span></div>' . post_action_form(admin_url(['tab' => 'settings']), '清理', ['clear_opcache' => '1'], 'settings-tool-action') . '</div>';
         if ((string)($settings['debug_mode'] ?? '0') === '1') $tools .= '<div class="settings-tool-card"><div><strong>Debug日志</strong><span>' . h(DEBUG_LOG_FILE) . '</span></div><div class="settings-tool-actions">' . post_action_form(admin_url(['tab' => 'settings']), '清空', ['debug_log_action' => 'clear'], 'settings-tool-action', '确定清空Debug日志？') . '<a class="settings-tool-action" href="' . h(admin_url(['tab' => 'settings', 'debug_log' => 'view'])) . '" target="_blank">查看</a></div></div>';
@@ -207,7 +243,168 @@ final class Admin
         $tools .= '<div class="settings-tool-card"><div><strong class="settings-tool-title" data-update-tool-title>系统升级' . $update_dot . '</strong><span>' . h($update_meta) . '</span></div>' . $update_action . '</div>';
         $tools .= self::ai_log_card();
         $tools .= self::ai_debug_card();
+        $tools .= self::mail_log_card();
+        $tools .= self::mail_debug_card();
         return '<span hidden data-settings-update-check-url="' . h(route_url('update', ['notice_check' => 1])) . '"></span><div class="form-panel settings-form"><form method="post">' . form_token() . render_form_fields($fields, $settings) . '<div class="row settings-actions"><button type="submit">保存</button></div></form><div class="settings-tool-grid">' . $tools . '</div></div>';
+    }
+
+    public static function mail_log_table_ready(): bool
+    {
+        try {
+            val('SELECT 1 FROM app_mail_logs LIMIT 1');
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    public static function mail_log_card(): string
+    {
+        if (!self::mail_log_table_ready()) {
+            return '<div class="settings-tool-card"><div><strong>邮件发送日志</strong><span>日志表尚未初始化，请先在系统升级页同步数据库结构。</span></div></div>';
+        }
+        $row = one("SELECT COUNT(*) AS total, SUM(CASE WHEN status<>'ok' THEN 1 ELSE 0 END) AS fails FROM app_mail_logs");
+        $total = (int)($row['total'] ?? 0);
+        $fails = (int)($row['fails'] ?? 0);
+        $desc = $total > 0 ? '累计 ' . $total . ' 封邮件，失败 ' . $fails . ' 封。' : '统一邮件服务暂无发送记录。';
+        $actions = post_action_form(admin_url(['tab' => 'settings']), '清空', ['mail_log_action' => 'clear'], 'settings-tool-action', '确定清空邮件发送日志？');
+        if ($total > 0) $actions .= '<a class="settings-tool-action" href="' . h(admin_url(['tab' => 'settings', 'mail_log' => 'view'])) . '">查看</a>';
+        return '<div class="settings-tool-card"><div><strong>邮件发送日志</strong><span>' . h($desc) . '</span></div><div class="settings-tool-actions">' . $actions . '</div></div>';
+    }
+
+    public static function mail_log_page(): void
+    {
+        need_admin();
+        if (!self::mail_log_table_ready()) {
+            $html = '<div class="ai-log"><div class="ai-log-empty">邮件日志表尚未初始化，请先在系统升级页同步数据库结构。</div></div>';
+            page('邮件发送日志', shell_html($html, sidebar_stack_html([sidebar_user_card_html()], ['is_admin' => true, 'admin_tab' => 'settings'])));
+            return;
+        }
+        $plugin = cut(trim((string)($_GET['mail_plugin'] ?? '')), 255);
+        $status = trim((string)($_GET['mail_status'] ?? ''));
+        if (!in_array($status, ['ok', 'error'], true)) $status = '';
+        $where = [];
+        $args = [];
+        if ($plugin === '__core__') {
+            $where[] = "plugin_id=''";
+        } elseif ($plugin !== '') {
+            $where[] = 'plugin_id=?';
+            $args[] = $plugin;
+        }
+        if ($status === 'ok') {
+            $where[] = "status='ok'";
+        } elseif ($status === 'error') {
+            $where[] = "status<>'ok'";
+        }
+        $where_sql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+        $total = (int)val("SELECT COUNT(*) FROM app_mail_logs" . $where_sql, $args);
+        $per_page = 30;
+        $pages = max(1, (int)ceil($total / $per_page));
+        $page = min($pages, max(1, (int)($_GET['p'] ?? 1)));
+        $rows = q("SELECT * FROM app_mail_logs" . $where_sql . " ORDER BY id DESC LIMIT " . $per_page . " OFFSET " . (($page - 1) * $per_page), $args)->fetchAll();
+        $user_ids = array_values(array_filter(array_unique(array_map(static fn(array $r): int => (int)$r['user_id'], $rows))));
+        $names = [];
+        if ($user_ids) {
+            foreach (q("SELECT id,username FROM app_users WHERE id IN (" . sql_marks(count($user_ids)) . ")", $user_ids)->fetchAll() as $u) $names[(int)$u['id']] = (string)$u['username'];
+        }
+        $plugins = q("SELECT DISTINCT plugin_id FROM app_mail_logs ORDER BY plugin_id")->fetchAll(\PDO::FETCH_COLUMN);
+        $hidden = hidden_inputs(['a' => 'admin', 'tab' => 'settings', 'mail_log' => 'view']);
+        $plugin_sel = '<select name="mail_plugin"><option value="">全部插件</option>';
+        foreach ($plugins as $pid) {
+            $pid = (string)$pid;
+            $value = $pid === '' ? '__core__' : $pid;
+            $plugin_sel .= '<option value="' . h($value) . '"' . ($plugin === $value ? ' selected' : '') . '>' . h($pid !== '' ? $pid : '内核') . '</option>';
+        }
+        $plugin_sel .= '</select>';
+        $status_sel = '<select name="mail_status"><option value="">全部状态</option><option value="ok"' . ($status === 'ok' ? ' selected' : '') . '>成功</option><option value="error"' . ($status === 'error' ? ' selected' : '') . '>失败</option></select>';
+        $filters = '<form class="ai-log-filters" method="get" action="' . h(index_url()) . '">' . $hidden . $plugin_sel . $status_sel . '<button type="submit" class="ai-log-filter-apply">确定</button>' . ($plugin !== '' || $status !== '' ? '<a class="ai-log-filter-clear" href="' . h(admin_url(['tab' => 'settings', 'mail_log' => 'view'])) . '">重置</a>' : '') . '</form>';
+        $clear = post_action_form(admin_url(['tab' => 'settings']), '清空日志', ['mail_log_action' => 'clear', 'mail_log_return' => 'view'], 'settings-tool-action', '确定清空全部邮件发送日志？');
+        $summary = '共 ' . $total . ' 条记录' . ($plugin !== '' ? ' · 插件 ' . h($plugin === '__core__' ? '内核' : $plugin) : '') . ($status === 'error' ? ' · 仅失败' : ($status === 'ok' ? ' · 仅成功' : ''));
+        $body_rows = '';
+        foreach ($rows as $r) {
+            $ok = (string)$r['status'] === 'ok';
+            $detail = trim((string)$r['smtp_trace']);
+            if (!$ok && trim((string)$r['error']) !== '') $detail = trim((string)$r['error']) . ($detail !== '' ? "\n\n" . $detail : '');
+            $user = $names[(int)$r['user_id']] ?? ((int)$r['user_id'] > 0 ? 'UID ' . (int)$r['user_id'] : '系统');
+            $collapsible = mb_strlen($detail, 'UTF-8') > 140 || substr_count($detail, "\n") > 2;
+            $detail_html = $collapsible
+                ? '<details class="ai-log-detail"><summary><span class="ai-log-detail-preview">' . h($detail) . '</span><span class="ai-log-detail-toggle"></span></summary></details>'
+                : '<div class="ai-log-detail">' . h($detail !== '' ? $detail : '-') . '</div>';
+            $body_rows .= '<div class="ai-log-row' . ($ok ? ' is-ok' : ' is-error') . '">'
+                . '<div class="ai-log-meta">'
+                . '<span class="ai-log-time" data-label="时间">' . h(date('m-d H:i', (int)$r['created_at'])) . '</span>'
+                . '<span class="ai-log-plugin" data-label="插件">' . h((string)$r['plugin_id'] !== '' ? (string)$r['plugin_id'] : '内核') . '</span>'
+                . '<span class="ai-log-user" data-label="用户">' . h($user) . '</span>'
+                . '<span class="ai-log-user" data-label="收件人">' . h((string)$r['to_email']) . '</span>'
+                . '<span class="ai-log-model" data-label="主题">' . h((string)$r['subject']) . '</span>'
+                . '<span class="ai-log-duration" data-label="耗时">' . (int)$r['duration_ms'] . 'ms</span>'
+                . '<span class="ai-log-status" data-label="状态">' . ($ok ? '成功' : '失败') . '</span>'
+                . '</div>'
+                . $detail_html
+                . '</div>';
+        }
+        $list = '<div class="ai-log-list">'
+            . ($body_rows !== '' ? $body_rows : '<div class="ai-log-empty">没有匹配的日志记录。</div>')
+            . '</div>';
+        $pagination = paginate($total, $page, $per_page, admin_url(array_filter(['tab' => 'settings', 'mail_log' => 'view', 'mail_plugin' => $plugin !== '' ? $plugin : null, 'mail_status' => $status !== '' ? $status : null])));
+        $html = '<div class="ai-log"><div class="ai-log-head"><div><strong>邮件发送日志</strong><span>' . $summary . '</span></div>' . $clear . '</div>' . $filters . $list . ($pagination !== '' ? '<div class="pagination-bar">' . $pagination . '</div>' : '') . '</div>';
+        page('邮件发送日志', shell_html($html, sidebar_stack_html([sidebar_user_card_html()], ['is_admin' => true, 'admin_tab' => 'settings'])));
+    }
+
+    public static function mail_debug_card(): string
+    {
+        $config = Mail::config();
+        $desc = Mail::ready()
+            ? '服务器 ' . $config['host'] . ':' . $config['port'] . ' · ' . strtoupper($config['secure']) . '。发送一封测试邮件，验证配置与投递。'
+            : '邮件服务未配置，填写 SMTP 服务器等参数后即可测试。';
+        return '<div class="settings-tool-card"><div><strong>邮件服务测试</strong><span>' . h($desc) . '</span></div><a class="settings-tool-action" href="' . h(admin_url(['tab' => 'settings', 'mail_debug' => 'view'])) . '">测试</a></div>';
+    }
+
+    public static function mail_debug_page(): void
+    {
+        need_admin();
+        $default_to = trim((string)(me()['email'] ?? ''));
+        $values = ['mail_debug_to' => $default_to, 'mail_debug_subject' => '', 'mail_debug_body' => ''];
+        $result = null;
+        if (is_post_request()) {
+            require_post();
+            $values['mail_debug_to'] = trim(post('mail_debug_to', 191));
+            $values['mail_debug_subject'] = trim(post('mail_debug_subject', 191));
+            $values['mail_debug_body'] = trim(post('mail_debug_body', 20000));
+            if (!filter_var($values['mail_debug_to'], FILTER_VALIDATE_EMAIL)) err('请输入有效的测试收件邮箱');
+            try {
+                $result = Mail::test($values['mail_debug_to'], $values['mail_debug_subject'], $values['mail_debug_body']);
+            } catch (\Throwable $e) {
+                $result = ['ok' => false, 'error' => $e->getMessage(), 'duration_ms' => 0, 'log_id' => 0];
+            }
+        }
+        $result_html = '';
+        if (is_array($result)) {
+            $ok = !empty($result['ok']);
+            $result_html = '<div class="ai-debug-result' . ($ok ? ' is-ok' : ' is-error') . '"><div class="ai-log-meta">'
+                . '<span class="ai-log-status" data-label="结果">' . ($ok ? '发送成功' : '发送失败') . '</span>'
+                . '<span class="ai-log-duration" data-label="耗时">' . (int)($result['duration_ms'] ?? 0) . 'ms</span>'
+                . ((int)($result['log_id'] ?? 0) > 0 ? '<a class="ai-debug-log-link" href="' . h(admin_url(['tab' => 'settings', 'mail_log' => 'view'])) . '">已写入发送日志</a>' : '')
+                . '</div>'
+                . ($ok
+                    ? '<pre class="ai-debug-output">测试邮件已提交给 SMTP 服务器，请检查收件箱和垃圾邮件箱。实际投递结果以收件方服务器为准。</pre>'
+                    : '<div class="ai-debug-error">' . h((string)($result['error'] ?? '未知错误')) . '</div>')
+                . '</div>';
+        }
+        $config = Mail::config();
+        $fields = [
+            'mail_debug_to' => ['label' => '测试收件邮箱', 'type' => 'email', 'required' => true],
+            'mail_debug_subject' => ['label' => '测试邮件主题', 'required' => false, 'help' => '留空使用系统默认测试主题。'],
+            'mail_debug_body' => ['label' => '测试邮件正文', 'type' => 'textarea', 'required' => false, 'help' => '留空使用系统默认测试正文。'],
+        ];
+        $summary = Mail::ready()
+            ? '当前服务器 ' . $config['host'] . ':' . $config['port'] . '，加密 ' . strtoupper($config['secure']) . '。每次测试都会真实发送并写入统一日志。'
+            : '邮件服务未配置，请先在后台设置中填写 SMTP 服务器等参数。';
+        $html = '<div class="ai-debug"><div class="ai-log-head"><div><strong>邮件服务测试</strong><span>' . h($summary) . '</span></div></div>'
+            . ($result_html !== '' ? $result_html : '')
+            . '<div class="form-panel settings-form"><form method="post">' . form_token() . render_form_fields($fields, $values) . '<div class="row settings-actions"><button type="submit">发送测试</button><a class="btn alt" href="' . h(admin_url(['tab' => 'settings'])) . '">返回设置</a></div></form></div>'
+            . '</div>';
+        page('邮件服务测试', shell_html($html, sidebar_stack_html([sidebar_user_card_html()], ['is_admin' => true, 'admin_tab' => 'settings'])));
     }
 
     public static function ai_log_card(): string
@@ -399,6 +596,14 @@ final class Admin
         }
         if ($tab === 'settings' && (string)($_GET['ai_debug'] ?? '') === 'view') {
             self::ai_debug_page();
+            return;
+        }
+        if ($tab === 'settings' && (string)($_GET['mail_log'] ?? '') === 'view') {
+            self::mail_log_page();
+            return;
+        }
+        if ($tab === 'settings' && (string)($_GET['mail_debug'] ?? '') === 'view') {
+            self::mail_debug_page();
             return;
         }
         if ($tab === 'settings' && is_post_request()) self::settings_handle_post();

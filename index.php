@@ -8,6 +8,7 @@ use app\optional\Plugin;
 use app\optional\Search;
 use app\optional\Setup;
 use app\optional\Ai;
+use app\optional\Mail;
 
 ini_set('display_errors', '0');
 error_reporting(E_ALL & ~E_NOTICE & ~E_WARNING);
@@ -492,6 +493,9 @@ function default_settings(): array
         'ai_temperature' => '0.7',
         'ai_max_tokens' => '16384',
         'ai_timeout_seconds' => '30',
+        'mail_port' => '465',
+        'mail_secure' => 'ssl',
+        'mail_timeout_seconds' => '15',
     ];
 }
 function settings_cache(): array
@@ -530,6 +534,18 @@ function ai_chat(array $messages, array $options = []): array
 function ai_chat_text(string $system, string $user, array $options = []): array
 {
     return Ai::chat_text($system, $user, $options);
+}
+function mail_ready(): bool
+{
+    return Mail::ready();
+}
+function mail_send(string $to, string $subject, string $body, array $options = []): array
+{
+    return Mail::send($to, $subject, $body, $options);
+}
+function mail_test(string $to, string $subject = '', string $body = ''): array
+{
+    return Mail::test($to, $subject, $body);
 }
 function save_settings_values(array $values): void
 {

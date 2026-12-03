@@ -148,6 +148,7 @@ final class Setup
             'app_cron_tasks' => "CREATE TABLE app_cron_tasks(plugin_id $key NOT NULL,task_name $key NOT NULL,callback $short NOT NULL,interval_seconds $uint NOT NULL,enabled $uint NOT NULL DEFAULT 1,available_at $uint NOT NULL DEFAULT 0,lease_token $short NOT NULL DEFAULT '',lease_until $uint NOT NULL DEFAULT 0,last_started_at $uint NOT NULL DEFAULT 0,last_finished_at $uint NOT NULL DEFAULT 0,last_success_at $uint NOT NULL DEFAULT 0,status $short NOT NULL DEFAULT '',attempts $uint NOT NULL DEFAULT 0,failure_count $uint NOT NULL DEFAULT 0,retry_limit $uint NOT NULL DEFAULT 3,pause_seconds $uint NOT NULL DEFAULT 1800,pause_until $uint NOT NULL DEFAULT 0,last_error $long NOT NULL,PRIMARY KEY(plugin_id,task_name))",
             'app_settings' => "CREATE TABLE app_settings(name $key PRIMARY KEY,value $long NOT NULL)",
             'app_ai_logs' => "CREATE TABLE app_ai_logs(id $id,plugin_id $key NOT NULL DEFAULT '',user_id $uint NOT NULL DEFAULT 0,model $key NOT NULL DEFAULT '',prompt_chars $uint NOT NULL DEFAULT 0,completion_chars $uint NOT NULL DEFAULT 0,prompt_tokens $uint NOT NULL DEFAULT 0,completion_tokens $uint NOT NULL DEFAULT 0,duration_ms $uint NOT NULL DEFAULT 0,status $key NOT NULL DEFAULT '',error $long NULL,response_excerpt $long NULL,created_at $uint NOT NULL DEFAULT 0)",
+            'app_mail_logs' => "CREATE TABLE app_mail_logs(id $id,plugin_id $key NOT NULL DEFAULT '',user_id $uint NOT NULL DEFAULT 0,to_email $key NOT NULL DEFAULT '',subject $key NOT NULL DEFAULT '',status $key NOT NULL DEFAULT '',error $long NULL,smtp_trace $long NULL,duration_ms $uint NOT NULL DEFAULT 0,created_at $uint NOT NULL DEFAULT 0)",
         ];
         if ($driver === 'mysql') {
             foreach ($tables as &$sql) $sql .= ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
@@ -166,6 +167,9 @@ final class Setup
             'idx_notifications_recipient_time' => 'app_notifications(recipient_id,created_at DESC,id DESC)',
             'idx_ai_logs_created' => 'app_ai_logs(created_at DESC,id DESC)',
             'idx_ai_logs_plugin' => 'app_ai_logs(plugin_id,created_at DESC,id DESC)',
+            'idx_mail_logs_created' => 'app_mail_logs(created_at DESC,id DESC)',
+            'idx_mail_logs_plugin' => 'app_mail_logs(plugin_id,created_at DESC,id DESC)',
+            'idx_mail_logs_status' => 'app_mail_logs(status,created_at DESC,id DESC)',
             'idx_notifications_sender_time' => 'app_notifications(sender_id,created_at DESC,id DESC)',
             'idx_cron_logs_plugin_time' => 'app_cron_logs(plugin_id,started_at DESC,id DESC)',
             'idx_cron_logs_time' => 'app_cron_logs(started_at DESC,id DESC)',
