@@ -4893,6 +4893,17 @@ table.list.admin-bulk-list {
         justify-content: flex-start
     }
 
+    .plugin-list-panel:has(.plugin-market-search) .admin-head-right-slot {
+        flex: 1 1 100%;
+        width: 100%;
+        min-width: 0
+    }
+
+    .plugin-list-panel:has(.plugin-market-search) .plugin-head-actions {
+        width: 100%;
+        justify-content: flex-start
+    }
+
     .admin-search-field {
         width: min(220px,100%)
     }
@@ -4902,14 +4913,20 @@ table.list.admin-bulk-list {
     }
 
     .plugin-market-search {
-        flex: 1 1 100%
+        flex: 1 1 100%;
+        min-width: 0;
+        flex-wrap: nowrap
     }
 
     .plugin-market-search .admin-search-field,
     .plugin-market-search .admin-search-field:has(.admin-search-scope) {
-        flex: 1 1 auto;
+        flex: 1 1 0;
         width: auto;
         min-width: 0
+    }
+
+    .plugin-market-search .admin-search-clear {
+        flex: 0 0 auto
     }
 
     .plugin-local-list-panel .plugin-local-search {
