@@ -9,6 +9,7 @@ use app\optional\Search;
 use app\optional\Setup;
 use app\optional\Ai;
 use app\optional\Mail;
+use app\optional\Http;
 
 ini_set('display_errors', '0');
 error_reporting(E_ALL & ~E_NOTICE & ~E_WARNING);
@@ -496,6 +497,7 @@ function default_settings(): array
         'mail_port' => '465',
         'mail_secure' => 'ssl',
         'mail_timeout_seconds' => '15',
+        'http_log_mode' => 'errors',
     ];
 }
 function settings_cache(): array
@@ -546,6 +548,22 @@ function mail_send(string $to, string $subject, string $body, array $options = [
 function mail_test(string $to, string $subject = '', string $body = ''): array
 {
     return Mail::test($to, $subject, $body);
+}
+function http_request(string $method, string $url, array $options = []): array
+{
+    return Http::request($method, $url, $options);
+}
+function http_get(string $url, array $options = []): array
+{
+    return Http::get($url, $options);
+}
+function http_post(string $url, mixed $body = null, array $options = []): array
+{
+    return Http::post($url, $body, $options);
+}
+function http_json(string $url, mixed $data = null, array $options = []): array
+{
+    return Http::json($url, $data, $options);
 }
 function save_settings_values(array $values): void
 {

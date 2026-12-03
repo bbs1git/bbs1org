@@ -63,7 +63,15 @@ final class Mail
         $ehlo = self::ehlo_host();
         $trace[] = '开始发送，加密 ' . $config['secure'] . '，服务器 ' . $config['host'] . ':' . $config['port'] . '，发件人 ' . $from;
         $trace[] = '邮件主题：' . $subject;
-        $trace[] = '邮件正文：' . strlen($body) . ' 字节';
+        $html = isset($options['html']) ? (string)$options['html'] : '';
+        $trace[] = '邮件正文：' . strlen($body) . ' 字节' . ($html !== '' ? '，HTML ' . strlen($html) . ' 字节' : '');
+        $requested_attachments = $options['attachments'] ?? [];
+        $attachments = self::attachments($requested_attachments);
+        if ($requested_attachments !== [] && (!is_array($requested_attachments) || count($attachments) !== count($requested_attachments))) {
+            return $fail('邮件附件读取失败');
+        }
+        $message = self::build_message($body, $html, $attachments);
+        if ($attachments !== []) $trace[] = '附件：' . count($attachments) . ' 个，共 ' . $message['attachment_bytes'] . ' 字节';
         $ssl = [
             'peer_name' => $config['host'],
             'SNI_enabled' => true,
@@ -101,15 +109,13 @@ final class Mail
             $headers = [
                 'Date: ' . date('r'),
                 'MIME-Version: 1.0',
-                'Content-Type: text/plain; charset=UTF-8',
-                'Content-Transfer-Encoding: base64',
                 'From: ' . self::header_value($from_name) . ' <' . $from . '>',
                 'To: <' . $to . '>',
                 'Subject: ' . self::header_value($subject),
             ];
             if (filter_var($config['reply_to'], FILTER_VALIDATE_EMAIL)) $headers[] = 'Reply-To: <' . $config['reply_to'] . '>';
-            $encoded = rtrim(chunk_split(base64_encode($body), 76, "\r\n"), "\r\n");
-            $data = implode("\r\n", $headers) . "\r\n\r\n" . $encoded . "\r\n.";
+            foreach (self::custom_headers($options['headers'] ?? []) as $header) $headers[] = $header;
+            $data = implode("\r\n", array_merge($headers, $message['headers'])) . "\r\n\r\n" . $message['body'] . "\r\n.";
             self::smtp_cmd($fp, $data, [250], '投递邮件', $trace, $auth_step);
             self::smtp_cmd($fp, 'QUIT', [221], '退出', $trace, $auth_step);
         } catch (\Throwable $e) {
@@ -204,6 +210,98 @@ final class Mail
         return '=?UTF-8?B?' . base64_encode(str_replace(["\r", "\n"], '', $value)) . '?=';
     }
 
+    private static function custom_headers(mixed $headers): array
+    {
+        if (!is_array($headers)) return [];
+        $result = [];
+        $reserved = ['date', 'mime-version', 'from', 'to', 'subject', 'content-type', 'content-transfer-encoding'];
+        foreach ($headers as $name => $value) {
+            if (is_int($name)) {
+                $line = trim((string)$value);
+                if (!str_contains($line, ':')) continue;
+                [$name, $value] = explode(':', $line, 2);
+            }
+            $name = trim((string)$name);
+            $value = trim(str_replace(["\r", "\n"], ' ', (string)$value));
+            if ($value === '' || preg_match('/^[A-Za-z0-9-]{1,80}$/', $name) !== 1) continue;
+            if (in_array(strtolower($name), $reserved, true)) continue;
+            $result[] = $name . ': ' . (preg_match('/[^\x20-\x7E]/', $value) === 1 ? self::header_value($value) : $value);
+        }
+        return $result;
+    }
+
+    private static function attachments(mixed $items): array
+    {
+        if (!is_array($items)) return [];
+        $result = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) continue;
+            $content = $item['content'] ?? null;
+            if (!is_string($content)) {
+                $path = (string)($item['path'] ?? '');
+                if ($path === '' || !is_file($path) || !is_readable($path)) continue;
+                $content = @file_get_contents($path);
+                if (!is_string($content)) continue;
+                if (!isset($item['name'])) $item['name'] = basename($path);
+            }
+            $name = trim(str_replace(["\r", "\n", '\\', '/'], '', (string)($item['name'] ?? $item['filename'] ?? 'attachment')));
+            if ($name === '') $name = 'attachment';
+            $mime = strtolower(trim((string)($item['mime'] ?? 'application/octet-stream')));
+            if (preg_match('#^[a-z0-9.+-]+/[a-z0-9.+-]+$#', $mime) !== 1) $mime = 'application/octet-stream';
+            $result[] = ['name' => cut($name, 180), 'mime' => $mime, 'content' => $content];
+        }
+        return $result;
+    }
+
+    private static function build_message(string $text, string $html, array $attachments): array
+    {
+        $headers = [];
+        $body = self::base64_lines($text);
+        if ($html !== '') {
+            $alternative = 'bbs1-alt-' . bin2hex(random_bytes(12));
+            $body = "This is a multi-part message in MIME format.\r\n\r\n"
+                . '--' . $alternative . "\r\n"
+                . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                . self::base64_lines($text) . "\r\n"
+                . '--' . $alternative . "\r\n"
+                . "Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+                . self::base64_lines($html) . "\r\n"
+                . '--' . $alternative . "--";
+            $headers[] = 'Content-Type: multipart/alternative; boundary="' . $alternative . '"';
+        } else {
+            $headers[] = 'Content-Type: text/plain; charset=UTF-8';
+            $headers[] = 'Content-Transfer-Encoding: base64';
+            $body = self::base64_lines($text);
+        }
+        $attachment_bytes = 0;
+        if ($attachments !== []) {
+            $mixed = 'bbs1-mixed-' . bin2hex(random_bytes(12));
+            $plain_headers = $headers;
+            $body = "This is a multi-part message in MIME format.\r\n\r\n"
+                . '--' . $mixed . "\r\n"
+                . implode("\r\n", $plain_headers) . "\r\n\r\n"
+                . $body . "\r\n";
+            foreach ($attachments as $attachment) {
+                $attachment_bytes += strlen($attachment['content']);
+                $ascii_name = (string)preg_replace('/[^A-Za-z0-9._-]/', '_', $attachment['name']);
+                if ($ascii_name === '') $ascii_name = 'attachment';
+                $body .= '--' . $mixed . "\r\n"
+                    . 'Content-Type: ' . $attachment['mime'] . "; name=\"" . $ascii_name . "\"\r\n"
+                    . "Content-Transfer-Encoding: base64\r\n"
+                    . 'Content-Disposition: attachment; filename="' . $ascii_name . '"; filename*=UTF-8\'\'' . rawurlencode($attachment['name']) . "\r\n\r\n"
+                    . self::base64_lines($attachment['content']) . "\r\n";
+            }
+            $body .= '--' . $mixed . "--";
+            $headers = ['Content-Type: multipart/mixed; boundary="' . $mixed . '"'];
+        }
+        return ['headers' => $headers, 'body' => $body, 'attachment_bytes' => $attachment_bytes];
+    }
+
+    private static function base64_lines(string $content): string
+    {
+        return rtrim(chunk_split(base64_encode($content), 76, "\r\n"), "\r\n");
+    }
+
     private static function response_text(string $response): string
     {
         $text = trim((string)preg_replace('/\s+/', ' ', $response));
@@ -252,7 +350,9 @@ final class Mail
         $response = self::smtp_read($fp);
         $trace[] = $prefix . '<< ' . self::response_text($response);
         $code = (int)substr($response, 0, 3);
-        if (!in_array($code, $codes, true)) throw new \RuntimeException('SMTP错误：' . trim($response));
+        if (!in_array($code, $codes, true)) {
+            throw new \RuntimeException(($stage !== '' ? $stage . '：' : '') . 'SMTP错误：' . trim($response));
+        }
         return $response;
     }
 }

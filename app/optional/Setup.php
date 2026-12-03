@@ -149,6 +149,7 @@ final class Setup
             'app_settings' => "CREATE TABLE app_settings(name $key PRIMARY KEY,value $long NOT NULL)",
             'app_ai_logs' => "CREATE TABLE app_ai_logs(id $id,plugin_id $key NOT NULL DEFAULT '',user_id $uint NOT NULL DEFAULT 0,model $key NOT NULL DEFAULT '',prompt_chars $uint NOT NULL DEFAULT 0,completion_chars $uint NOT NULL DEFAULT 0,prompt_tokens $uint NOT NULL DEFAULT 0,completion_tokens $uint NOT NULL DEFAULT 0,duration_ms $uint NOT NULL DEFAULT 0,status $key NOT NULL DEFAULT '',error $long NULL,response_excerpt $long NULL,created_at $uint NOT NULL DEFAULT 0)",
             'app_mail_logs' => "CREATE TABLE app_mail_logs(id $id,plugin_id $key NOT NULL DEFAULT '',user_id $uint NOT NULL DEFAULT 0,to_email $key NOT NULL DEFAULT '',subject $key NOT NULL DEFAULT '',status $key NOT NULL DEFAULT '',error $long NULL,smtp_trace $long NULL,duration_ms $uint NOT NULL DEFAULT 0,created_at $uint NOT NULL DEFAULT 0)",
+            'app_http_logs' => "CREATE TABLE app_http_logs(id $id,plugin_id $key NOT NULL DEFAULT '',user_id $uint NOT NULL DEFAULT 0,method $key NOT NULL DEFAULT '',url $long NOT NULL,host $key NOT NULL DEFAULT '',status $uint NOT NULL DEFAULT 0,ok $uint NOT NULL DEFAULT 0,error_type $key NOT NULL DEFAULT '',error $long NULL,request_bytes $uint NOT NULL DEFAULT 0,response_bytes $uint NOT NULL DEFAULT 0,duration_ms $uint NOT NULL DEFAULT 0,attempts $uint NOT NULL DEFAULT 0,redirects $uint NOT NULL DEFAULT 0,created_at $uint NOT NULL DEFAULT 0)",
         ];
         if ($driver === 'mysql') {
             foreach ($tables as &$sql) $sql .= ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
@@ -170,6 +171,9 @@ final class Setup
             'idx_mail_logs_created' => 'app_mail_logs(created_at DESC,id DESC)',
             'idx_mail_logs_plugin' => 'app_mail_logs(plugin_id,created_at DESC,id DESC)',
             'idx_mail_logs_status' => 'app_mail_logs(status,created_at DESC,id DESC)',
+            'idx_http_logs_created' => 'app_http_logs(created_at DESC,id DESC)',
+            'idx_http_logs_plugin' => 'app_http_logs(plugin_id,created_at DESC,id DESC)',
+            'idx_http_logs_status' => 'app_http_logs(status,created_at DESC,id DESC)',
             'idx_notifications_sender_time' => 'app_notifications(sender_id,created_at DESC,id DESC)',
             'idx_cron_logs_plugin_time' => 'app_cron_logs(plugin_id,started_at DESC,id DESC)',
             'idx_cron_logs_time' => 'app_cron_logs(started_at DESC,id DESC)',

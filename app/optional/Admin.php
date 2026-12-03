@@ -83,6 +83,8 @@ final class Admin
         $values['mail_from_name'] = cut(trim((string)($_POST['mail_from_name'] ?? '')), 120);
         $values['mail_reply_to'] = $mail_reply_to;
         $values['mail_timeout_seconds'] = (string)max(3, min(120, (int)($_POST['mail_timeout_seconds'] ?? 15)));
+        $http_log_mode = (string)($_POST['http_log_mode'] ?? 'errors');
+        $values['http_log_mode'] = in_array($http_log_mode, ['errors', 'all', 'off'], true) ? $http_log_mode : 'errors';
         $mail_password = (string)($_POST['mail_password'] ?? '');
         if (isset($_POST['mail_clear_password'])) $values['mail_password'] = '';
         elseif ($mail_password !== '') $values['mail_password'] = cut($mail_password, 255);
@@ -166,6 +168,14 @@ final class Admin
             set_flash('邮件发送日志已清空');
             go(admin_url(['tab' => 'settings'] + ((string)($_POST['mail_log_return'] ?? '') === 'view' ? ['mail_log' => 'view'] : [])));
         }
+        if ((string)($_POST['http_log_action'] ?? '') === 'clear') {
+            try {
+                q("DELETE FROM app_http_logs");
+            } catch (\Throwable) {
+            }
+            set_flash('HTTP 请求日志已清空');
+            go(admin_url(['tab' => 'settings'] + ((string)($_POST['http_log_return'] ?? '') === 'view' ? ['http_log' => 'view'] : [])));
+        }
         if (isset($_POST['clear_opcache'])) {
             self::clear_opcache_cache();
             set_flash('OPcache已清理');
@@ -212,6 +222,7 @@ final class Admin
             'site_closed' => ['label' => '是否关闭站点进行维护', 'type' => 'checkbox'],
             'debug_mode' => ['label' => 'Debug模式', 'type' => 'checkbox'],
             'ignore_ssl_errors' => ['label' => '忽略 SSL 证书错误', 'type' => 'checkbox', 'help' => '警示篡改风险'],
+            'http_log_mode' => ['label' => 'HTTP 请求日志', 'type' => 'select', 'options' => ['errors' => '仅记录失败请求', 'all' => '记录全部请求', 'off' => '关闭日志'], 'help' => '统一出站 HTTP 服务的日志级别；全部记录会明显增加数据库写入。'],
             'allow_register' => ['label' => '是否允许注册', 'type' => 'checkbox'],
             'default_group_id' => ['label' => '新用户默认用户组', 'type' => 'select', 'options' => array_column(groups_cache(), 'name', 'id')],
             'post_interval_seconds' => ['label' => '发帖/回复间隔（秒）', 'type' => 'number', 'min' => 0, 'max' => 3600, 'help' => '发帖/回复间隔设置为 0 可关闭限制，默认 5 秒一次。'],
@@ -232,20 +243,153 @@ final class Admin
             'mail_reply_to' => ['label' => '系统回复邮箱', 'type' => 'email', 'required' => false, 'help' => '收件人点击回复时使用的地址；留空则不额外设置。'],
             'mail_timeout_seconds' => ['label' => '邮件连接超时（秒）', 'type' => 'number', 'min' => 3, 'max' => 120, 'help' => '默认 15 秒。'],
         ];
-        $tools = '<div class="settings-tool-card"><div><strong>清理OPcache</strong><span>刷新已编译脚本缓存，适合代码更新后手动触发。</span></div>' . post_action_form(admin_url(['tab' => 'settings']), '清理', ['clear_opcache' => '1'], 'settings-tool-action') . '</div>';
-        if ((string)($settings['debug_mode'] ?? '0') === '1') $tools .= '<div class="settings-tool-card"><div><strong>Debug日志</strong><span>' . h(DEBUG_LOG_FILE) . '</span></div><div class="settings-tool-actions">' . post_action_form(admin_url(['tab' => 'settings']), '清空', ['debug_log_action' => 'clear'], 'settings-tool-action', '确定清空Debug日志？') . '<a class="settings-tool-action" href="' . h(admin_url(['tab' => 'settings', 'debug_log' => 'view'])) . '" target="_blank">查看</a></div></div>';
+        $maintenance_tools = '<div class="settings-tool-card"><div><strong>清理 OPcache</strong><span>刷新已编译脚本缓存，适合代码更新后手动触发。</span></div>' . post_action_form(admin_url(['tab' => 'settings']), '清理', ['clear_opcache' => '1'], 'settings-tool-action') . '</div>';
+        if ((string)($settings['debug_mode'] ?? '0') === '1') $maintenance_tools .= '<div class="settings-tool-card"><div><strong>Debug 日志</strong><span>' . h(DEBUG_LOG_FILE) . '</span></div><div class="settings-tool-actions">' . post_action_form(admin_url(['tab' => 'settings']), '清空', ['debug_log_action' => 'clear'], 'settings-tool-action', '确定清空Debug日志？') . '<a class="settings-tool-action" href="' . h(admin_url(['tab' => 'settings', 'debug_log' => 'view'])) . '" target="_blank">查看</a></div></div>';
         $update_state = is_file(UPDATE_STATE_FILE) ? json_decode((string)file_get_contents(UPDATE_STATE_FILE), true) : [];
         $update_sha = is_array($update_state) ? (string)($update_state['sha'] ?? '') : '';
         $update_time = is_array($update_state) ? (string)($update_state['updated_at'] ?? '') : '';
         $update_meta = $update_sha !== '' ? '当前版本 ' . $update_sha . ($update_time !== '' ? ' / ' . $update_time : '') : '尚无在线升级记录';
         $update_action = is_file(APP_DIR . '/optional/Setup.php') ? '<a class="settings-tool-action" href="' . h(route_url('update')) . '">升级</a>' : '<button class="settings-tool-action" type="button" disabled>升级</button>';
         $update_dot = preg_match('/^[a-f0-9]{64}$/', $notice_sha) === 1 ? '<i class="settings-update-dot" title="发现新版本" aria-label="发现新版本"></i>' : '';
-        $tools .= '<div class="settings-tool-card"><div><strong class="settings-tool-title" data-update-tool-title>系统升级' . $update_dot . '</strong><span>' . h($update_meta) . '</span></div>' . $update_action . '</div>';
-        $tools .= self::ai_log_card();
-        $tools .= self::ai_debug_card();
-        $tools .= self::mail_log_card();
-        $tools .= self::mail_debug_card();
-        return '<span hidden data-settings-update-check-url="' . h(route_url('update', ['notice_check' => 1])) . '"></span><div class="form-panel settings-form"><form method="post">' . form_token() . render_form_fields($fields, $settings) . '<div class="row settings-actions"><button type="submit">保存</button></div></form><div class="settings-tool-grid">' . $tools . '</div></div>';
+        $maintenance_tools .= '<div class="settings-tool-card"><div><strong class="settings-tool-title" data-update-tool-title>系统升级' . $update_dot . '</strong><span>' . h($update_meta) . '</span></div>' . $update_action . '</div>';
+        $ai_tools = self::ai_log_card() . self::ai_debug_card();
+        $mail_tools = self::mail_log_card() . self::mail_debug_card();
+        $http_tools = self::http_log_card();
+        $sections = [
+            ['id' => 'settings-site', 'title' => '站点信息', 'desc' => '站点名称、固定访问地址与搜索引擎展示信息。', 'fields' => ['site_name', 'site_name_title', 'site_base_url', 'site_keywords', 'site_description']],
+            ['id' => 'settings-register', 'title' => '注册与用户', 'desc' => '注册开关、默认用户组与账号资料的长度限制。', 'fields' => ['allow_register', 'default_group_id', 'username_min_length', 'username_max_length', 'email_min_length', 'email_max_length', 'bio_min_length', 'bio_max_length']],
+            ['id' => 'settings-content', 'title' => '内容与互动', 'desc' => '置顶主题、发帖频率、搜索与正文长度限制。', 'fields' => ['pinned_topic_ids', 'post_interval_seconds', 'search_min_length', 'search_max_length', 'title_min_length', 'title_max_length', 'topic_body_min_length', 'topic_body_max_length', 'reply_body_min_length', 'reply_body_max_length', 'excerpt_length']],
+            ['id' => 'settings-display', 'title' => '展示与分页', 'desc' => '顶部导航、列表数量、分页上限与网址格式。', 'fields' => ['pc_nav_forum_count', 'topics_per_page', 'replies_per_page', 'max_pagination_pages', 'pretty_url']],
+            ['id' => 'settings-runtime', 'title' => '运行与安全', 'desc' => '维护模式、调试日志、HTTP 日志与 SSL 证书校验策略。', 'fields' => ['site_closed', 'debug_mode', 'ignore_ssl_errors', 'http_log_mode']],
+            ['id' => 'settings-ai', 'title' => 'AI 服务', 'desc' => '统一配置插件可调用的 AI 接口、模型与请求参数。', 'fields' => ['ai_api_url', 'ai_api_key', 'ai_model', 'ai_temperature', 'ai_max_tokens', 'ai_timeout_seconds']],
+            ['id' => 'settings-mail', 'title' => '邮件服务', 'desc' => '统一配置 SMTP、发件人与超时，插件邮件均从这里发送。', 'fields' => ['mail_host', 'mail_port', 'mail_secure', 'mail_username', 'mail_password', 'mail_clear_password', 'mail_from', 'mail_from_name', 'mail_reply_to', 'mail_timeout_seconds']],
+        ];
+        $nav = '<strong>设置分区</strong>';
+        $section_html = '';
+        foreach ($sections as $index => $section) {
+            $section_id = (string)$section['id'];
+            $nav .= '<a href="#' . h($section_id) . '">' . h((string)$section['title']) . '</a>';
+            $section_fields = [];
+            foreach ((array)$section['fields'] as $name) {
+                if (isset($fields[$name])) $section_fields[$name] = $fields[$name];
+            }
+            $section_html .= '<section class="settings-section" id="' . h($section_id) . '" aria-labelledby="' . h($section_id) . '-title">'
+                . '<div class="settings-section-head"><span class="settings-section-index">' . str_pad((string)($index + 1), 2, '0', STR_PAD_LEFT) . '</span><div><h2 id="' . h($section_id) . '-title">' . h((string)$section['title']) . '</h2><p>' . h((string)$section['desc']) . '</p></div></div>'
+                . '<div class="settings-fields">' . render_form_fields($section_fields, $settings) . '</div>'
+                . '</section>';
+        }
+        $nav .= '<a href="#settings-tools">维护与日志</a>';
+        return '<span hidden data-settings-update-check-url="' . h(route_url('update', ['notice_check' => 1])) . '"></span>'
+            . '<div class="settings-page"><div class="settings-page-head"><div><h2>站点设置</h2><p>按功能分区管理站点配置。修改后统一点击“保存全部设置”生效。</p></div><button type="submit" form="site-settings-form" class="settings-save-top">保存全部设置</button></div>'
+            . '<div class="settings-layout"><nav class="settings-nav" aria-label="站点设置分区">' . $nav . '</nav>'
+            . '<div class="settings-content"><form id="site-settings-form" class="settings-form settings-main-form" method="post">' . form_token() . $section_html
+            . '<div class="settings-savebar"><span>共 ' . count($sections) . ' 个设置分区，保存后立即生效。</span><button type="submit">保存全部设置</button></div></form>'
+            . '<section class="settings-section settings-section-tools" id="settings-tools" aria-labelledby="settings-tools-title"><div class="settings-section-head"><span class="settings-section-index">' . str_pad((string)(count($sections) + 1), 2, '0', STR_PAD_LEFT) . '</span><div><h2 id="settings-tools-title">维护与日志</h2><p>查看服务状态、执行测试、清理缓存与升级系统。</p></div></div>'
+            . '<div class="settings-tool-grid">'
+            . '<h3 class="settings-tool-group-title">系统维护</h3>' . $maintenance_tools
+            . '<h3 class="settings-tool-group-title">AI 服务工具</h3>' . $ai_tools
+            . '<h3 class="settings-tool-group-title">邮件服务工具</h3>' . $mail_tools
+            . '<h3 class="settings-tool-group-title">HTTP 服务工具</h3>' . $http_tools
+            . '</div>'
+            . '</section></div></div></div>';
+    }
+
+    public static function http_log_table_ready(): bool
+    {
+        try {
+            val('SELECT 1 FROM app_http_logs LIMIT 1');
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    public static function http_log_card(): string
+    {
+        if (!self::http_log_table_ready()) {
+            return '<div class="settings-tool-card"><div><strong>HTTP 请求日志</strong><span>日志表尚未初始化，请先在系统升级页同步数据库结构。</span></div></div>';
+        }
+        $row = one("SELECT COUNT(*) AS total, SUM(CASE WHEN ok=0 THEN 1 ELSE 0 END) AS fails FROM app_http_logs");
+        $total = (int)($row['total'] ?? 0);
+        $fails = (int)($row['fails'] ?? 0);
+        $desc = $total > 0 ? '累计 ' . $total . ' 次请求，失败 ' . $fails . ' 次。' : '统一 HTTP 服务暂无请求记录。';
+        $actions = post_action_form(admin_url(['tab' => 'settings']), '清空', ['http_log_action' => 'clear'], 'settings-tool-action', '确定清空 HTTP 请求日志？');
+        if ($total > 0) $actions .= '<a class="settings-tool-action" href="' . h(admin_url(['tab' => 'settings', 'http_log' => 'view'])) . '">查看</a>';
+        return '<div class="settings-tool-card"><div><strong>HTTP 请求日志</strong><span>' . h($desc) . '</span></div><div class="settings-tool-actions">' . $actions . '</div></div>';
+    }
+
+    public static function http_log_page(): void
+    {
+        need_admin();
+        if (!self::http_log_table_ready()) {
+            $html = '<div class="ai-log"><div class="ai-log-empty">HTTP 日志表尚未初始化，请先在系统升级页同步数据库结构。</div></div>';
+            page('HTTP 请求日志', shell_html($html, sidebar_stack_html([sidebar_user_card_html()], ['is_admin' => true, 'admin_tab' => 'settings'])));
+            return;
+        }
+        $plugin = cut(trim((string)($_GET['http_plugin'] ?? '')), 191);
+        $status = trim((string)($_GET['http_status'] ?? ''));
+        if (!in_array($status, ['ok', 'error'], true)) $status = '';
+        $where = [];
+        $args = [];
+        if ($plugin === '__core__') {
+            $where[] = "plugin_id=''";
+        } elseif ($plugin !== '') {
+            $where[] = 'plugin_id=?';
+            $args[] = $plugin;
+        }
+        if ($status === 'ok') {
+            $where[] = 'ok=1';
+        } elseif ($status === 'error') {
+            $where[] = 'ok=0';
+        }
+        $where_sql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+        $total = (int)val("SELECT COUNT(*) FROM app_http_logs" . $where_sql, $args);
+        $per_page = 30;
+        $pages = max(1, (int)ceil($total / $per_page));
+        $page = min($pages, max(1, (int)($_GET['p'] ?? 1)));
+        $rows = q("SELECT * FROM app_http_logs" . $where_sql . " ORDER BY id DESC LIMIT " . $per_page . " OFFSET " . (($page - 1) * $per_page), $args)->fetchAll();
+        $plugins = q("SELECT DISTINCT plugin_id FROM app_http_logs ORDER BY plugin_id")->fetchAll(\PDO::FETCH_COLUMN);
+        $hidden = hidden_inputs(['a' => 'admin', 'tab' => 'settings', 'http_log' => 'view']);
+        $plugin_sel = '<select name="http_plugin"><option value="">全部插件</option>';
+        foreach ($plugins as $pid) {
+            $pid = (string)$pid;
+            $value = $pid === '' ? '__core__' : $pid;
+            $plugin_sel .= '<option value="' . h($value) . '"' . ($plugin === $value ? ' selected' : '') . '>' . h($pid !== '' ? $pid : '内核') . '</option>';
+        }
+        $plugin_sel .= '</select>';
+        $status_sel = '<select name="http_status"><option value="">全部状态</option><option value="ok"' . ($status === 'ok' ? ' selected' : '') . '>成功</option><option value="error"' . ($status === 'error' ? ' selected' : '') . '>失败</option></select>';
+        $filters = '<form class="ai-log-filters" method="get" action="' . h(index_url()) . '">' . $hidden . $plugin_sel . $status_sel . '<button type="submit" class="ai-log-filter-apply">确定</button>' . ($plugin !== '' || $status !== '' ? '<a class="ai-log-filter-clear" href="' . h(admin_url(['tab' => 'settings', 'http_log' => 'view'])) . '">重置</a>' : '') . '</form>';
+        $clear = post_action_form(admin_url(['tab' => 'settings']), '清空日志', ['http_log_action' => 'clear', 'http_log_return' => 'view'], 'settings-tool-action', '确定清空全部 HTTP 请求日志？');
+        $summary = '共 ' . $total . ' 条记录' . ($plugin !== '' ? ' · 插件 ' . h($plugin === '__core__' ? '内核' : $plugin) : '') . ($status === 'error' ? ' · 仅失败' : ($status === 'ok' ? ' · 仅成功' : ''));
+        $body_rows = '';
+        foreach ($rows as $r) {
+            $ok = (int)$r['ok'] === 1;
+            $detail = trim((string)$r['url']);
+            if (!$ok && trim((string)$r['error']) !== '') $detail .= "\n\n" . trim((string)$r['error']);
+            $collapsible = mb_strlen($detail, 'UTF-8') > 140 || substr_count($detail, "\n") > 2;
+            $detail_html = $collapsible
+                ? '<details class="ai-log-detail"><summary><span class="ai-log-detail-preview">' . h($detail) . '</span><span class="ai-log-detail-toggle"></span></summary></details>'
+                : '<div class="ai-log-detail">' . h($detail !== '' ? $detail : '-') . '</div>';
+            $body_rows .= '<div class="ai-log-row' . ($ok ? ' is-ok' : ' is-error') . '">'
+                . '<div class="ai-log-meta">'
+                . '<span class="ai-log-time" data-label="时间">' . h(date('m-d H:i', (int)$r['created_at'])) . '</span>'
+                . '<span class="ai-log-plugin" data-label="插件">' . h((string)$r['plugin_id'] !== '' ? (string)$r['plugin_id'] : '内核') . '</span>'
+                . '<span class="ai-log-user" data-label="方法">' . h((string)$r['method']) . '</span>'
+                . '<span class="ai-log-model" data-label="主机">' . h((string)$r['host']) . '</span>'
+                . '<span class="ai-log-duration" data-label="状态码">' . (int)$r['status'] . '</span>'
+                . '<span class="ai-log-duration" data-label="耗时">' . (int)$r['duration_ms'] . 'ms</span>'
+                . '<span class="ai-log-user" data-label="尝试">' . (int)$r['attempts'] . ' 次</span>'
+                . '<span class="ai-log-status" data-label="结果">' . ($ok ? '成功' : '失败') . '</span>'
+                . '</div>'
+                . $detail_html
+                . '</div>';
+        }
+        $list = '<div class="ai-log-list">'
+            . ($body_rows !== '' ? $body_rows : '<div class="ai-log-empty">没有匹配的日志记录。</div>')
+            . '</div>';
+        $pagination = paginate($total, $page, $per_page, admin_url(array_filter(['tab' => 'settings', 'http_log' => 'view', 'http_plugin' => $plugin !== '' ? $plugin : null, 'http_status' => $status !== '' ? $status : null])));
+        $html = '<div class="ai-log"><div class="ai-log-head"><div><strong>HTTP 请求日志</strong><span>' . $summary . '</span></div>' . $clear . '</div>' . $filters . $list . ($pagination !== '' ? '<div class="pagination-bar">' . $pagination . '</div>' : '') . '</div>';
+        page('HTTP 请求日志', shell_html($html, sidebar_stack_html([sidebar_user_card_html()], ['is_admin' => true, 'admin_tab' => 'settings'])));
     }
 
     public static function mail_log_table_ready(): bool
@@ -600,6 +744,10 @@ final class Admin
         }
         if ($tab === 'settings' && (string)($_GET['mail_log'] ?? '') === 'view') {
             self::mail_log_page();
+            return;
+        }
+        if ($tab === 'settings' && (string)($_GET['http_log'] ?? '') === 'view') {
+            self::http_log_page();
             return;
         }
         if ($tab === 'settings' && (string)($_GET['mail_debug'] ?? '') === 'view') {
