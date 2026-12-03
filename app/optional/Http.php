@@ -326,7 +326,6 @@ final class Http
         $errno = curl_errno($ch);
         $error = (string)curl_error($ch);
         if ($status === 0) $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        if (PHP_VERSION_ID < 80000) @curl_close($ch);
         if ($too_large) {
             return ['status' => $status, 'body' => '', 'error' => '响应内容过大', 'error_type' => 'response_too_large', 'headers' => $response_headers];
         }
