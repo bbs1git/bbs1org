@@ -66,7 +66,7 @@ final class Ai
             $duration_ms = (int)round((microtime(true) - $started) * 1000);
             $log_id = self::log_write(['plugin_id' => $plugin, 'user_id' => uid(), 'model' => $model, 'prompt_chars' => $prompt_chars, 'duration_ms' => $duration_ms, 'status' => $status, 'error' => $error] + $extra);
             if (debug_mode_enabled()) debug_log_write("ai_chat[{$plugin}]: {$status} {$error}");
-            return ['ok' => false, 'content' => '', 'error' => $error, 'model' => $model, 'duration_ms' => $duration_ms, 'log_id' => $log_id, 'usage' => ['prompt_tokens' => 0, 'completion_tokens' => 0]];
+            return ['ok' => false, 'content' => '', 'error' => $error, 'model' => $model, 'duration_ms' => $duration_ms, 'log_id' => $log_id, 'finish_reason' => '', 'usage' => ['prompt_tokens' => 0, 'completion_tokens' => 0]];
         };
         if ($messages === [] || !is_array($messages[0] ?? null)) return $fail('消息格式不正确');
         $base = rtrim(trim(setting('ai_api_url', '')), '/');
@@ -103,7 +103,7 @@ final class Ai
         $log = ['status' => 'ok', 'response_excerpt' => cut($content, 2000), 'prompt_tokens' => (int)($usage['prompt_tokens'] ?? 0), 'completion_tokens' => (int)($usage['completion_tokens'] ?? 0), 'completion_chars' => mb_strlen($content, 'UTF-8'), 'duration_ms' => $duration_ms];
         $log_id = self::log_write(['plugin_id' => $plugin, 'user_id' => uid(), 'model' => $model, 'prompt_chars' => $prompt_chars] + $log);
         if ($content === '') return $fail('AI 返回空内容', 'empty_response', ['duration_ms' => $duration_ms, 'log_id' => $log_id]);
-        return ['ok' => true, 'content' => $content, 'error' => '', 'model' => $model, 'duration_ms' => $duration_ms, 'log_id' => $log_id, 'usage' => ['prompt_tokens' => $log['prompt_tokens'], 'completion_tokens' => $log['completion_tokens']]];
+        return ['ok' => true, 'content' => $content, 'error' => '', 'model' => $model, 'duration_ms' => $duration_ms, 'log_id' => $log_id, 'finish_reason' => (string)($data['choices'][0]['finish_reason'] ?? ''), 'usage' => ['prompt_tokens' => $log['prompt_tokens'], 'completion_tokens' => $log['completion_tokens']]];
     }
 
     public static function chat_text(string $system, string $user, array $options = []): array
