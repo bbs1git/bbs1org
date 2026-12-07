@@ -16,3 +16,4 @@ app-client/*
 .venv*
 .qoder
 .claude
+AGENTS.md
