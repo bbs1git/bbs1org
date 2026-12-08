@@ -264,11 +264,9 @@ final class Admin
             ['id' => 'settings-ai', 'title' => 'AI 服务', 'desc' => '统一配置插件可调用的 AI 接口、模型与请求参数。', 'fields' => ['ai_api_url', 'ai_api_key', 'ai_model', 'ai_temperature', 'ai_max_tokens', 'ai_timeout_seconds']],
             ['id' => 'settings-mail', 'title' => '邮件服务', 'desc' => '统一配置 SMTP、发件人与超时，插件邮件均从这里发送。', 'fields' => ['mail_host', 'mail_port', 'mail_secure', 'mail_username', 'mail_password', 'mail_clear_password', 'mail_from', 'mail_from_name', 'mail_reply_to', 'mail_timeout_seconds']],
         ];
-        $nav = '<strong>设置分区</strong>';
         $section_html = '';
         foreach ($sections as $index => $section) {
             $section_id = (string)$section['id'];
-            $nav .= '<a href="#' . h($section_id) . '">' . h((string)$section['title']) . '</a>';
             $section_fields = [];
             foreach ((array)$section['fields'] as $name) {
                 if (isset($fields[$name])) $section_fields[$name] = $fields[$name];
@@ -278,10 +276,8 @@ final class Admin
                 . '<div class="settings-fields">' . render_form_fields($section_fields, $settings) . '</div>'
                 . '</section>';
         }
-        $nav .= '<a href="#settings-tools">维护与日志</a>';
         return '<span hidden data-settings-update-check-url="' . h(route_url('update', ['notice_check' => 1])) . '"></span>'
-            . '<div class="settings-page"><div class="settings-page-head"><div><h2>站点设置</h2><p>按功能分区管理站点配置。修改后统一点击“保存全部设置”生效。</p></div><button type="submit" form="site-settings-form" class="settings-save-top">保存全部设置</button></div>'
-            . '<div class="settings-layout"><nav class="settings-nav" aria-label="站点设置分区">' . $nav . '</nav>'
+            . '<div class="settings-page">'
             . '<div class="settings-content"><form id="site-settings-form" class="settings-form settings-main-form" method="post">' . form_token() . $section_html
             . '<div class="settings-savebar"><span>共 ' . count($sections) . ' 个设置分区，保存后立即生效。</span><button type="submit">保存全部设置</button></div></form>'
             . '<section class="settings-section settings-section-tools" id="settings-tools" aria-labelledby="settings-tools-title"><div class="settings-section-head"><span class="settings-section-index">' . str_pad((string)(count($sections) + 1), 2, '0', STR_PAD_LEFT) . '</span><div><h2 id="settings-tools-title">维护与日志</h2><p>查看服务状态、执行测试、清理缓存与升级系统。</p></div></div>'
@@ -291,7 +287,7 @@ final class Admin
             . '<h3 class="settings-tool-group-title">邮件服务工具</h3>' . $mail_tools
             . '<h3 class="settings-tool-group-title">HTTP 服务工具</h3>' . $http_tools
             . '</div>'
-            . '</section></div></div></div>';
+            . '</section></div></div>';
     }
 
     public static function http_log_table_ready(): bool

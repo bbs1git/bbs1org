@@ -2664,32 +2664,6 @@ input[type=checkbox][checked]:not(:checked) {
     gap: 14px
 }
 
-.settings-page-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 16px 18px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: linear-gradient(135deg,var(--brand-soft) 0,var(--panel) 58%,var(--bg) 100%)
-}
-
-.settings-page-head h2 {
-    margin: 0;
-    color: var(--text);
-    font-size: var(--font-size-lg);
-    line-height: 1.35
-}
-
-.settings-page-head p {
-    margin: 4px 0 0;
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-    line-height: 1.55
-}
-
-.settings-save-top,
 .settings-savebar button {
     display: inline-flex;
     align-items: center;
@@ -2707,53 +2681,9 @@ input[type=checkbox][checked]:not(:checked) {
     cursor: pointer
 }
 
-.settings-save-top:hover,
 .settings-savebar button:hover {
     background: var(--brand-hover);
     color: var(--inverse-text)
-}
-
-.settings-layout {
-    display: grid;
-    grid-template-columns: 180px minmax(0,1fr);
-    gap: 16px;
-    align-items: start
-}
-
-.settings-nav {
-    position: sticky;
-    top: 16px;
-    display: grid;
-    gap: 3px;
-    padding: 10px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--panel)
-}
-
-.settings-nav strong {
-    padding: 5px 8px 8px;
-    color: var(--text-subtle);
-    font-size: var(--font-size-xs);
-    font-weight: 700
-}
-
-.settings-nav a {
-    display: block;
-    padding: 7px 9px;
-    border-radius: 6px;
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-    font-weight: 600;
-    line-height: 1.35;
-    text-decoration: none
-}
-
-.settings-nav a:hover,
-.settings-nav a:focus-visible {
-    background: var(--brand-soft);
-    color: var(--brand);
-    outline: 0
 }
 
 .settings-content,
@@ -3274,36 +3204,11 @@ input[type=checkbox][checked]:not(:checked) {
     }
 }
 
-@media (max-width:900px) {
-    .settings-layout {
-        grid-template-columns: 1fr
-    }
-
-    .settings-nav {
-        position: static;
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px
-    }
-
-    .settings-nav strong {
-        width: 100%
-    }
-
-    .settings-nav a {
-        padding: 6px 9px;
-        border: 1px solid var(--line-soft);
-        background: var(--bg)
-    }
-}
-
 @media (max-width:640px) {
-    .settings-page-head,
     .settings-savebar {
         display: grid
     }
 
-    .settings-save-top,
     .settings-savebar button {
         width: 100%
     }
