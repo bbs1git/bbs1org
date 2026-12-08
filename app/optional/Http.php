@@ -27,7 +27,7 @@ final class Http
         $max_bytes = max(0, (int)($options['max_bytes'] ?? self::DEFAULT_MAX_BYTES));
         $max_redirects = max(0, min(10, (int)($options['max_redirects'] ?? self::DEFAULT_MAX_REDIRECTS)));
         $follow = !array_key_exists('follow_redirects', $options) || (bool)$options['follow_redirects'];
-        $ssrf_guard = !array_key_exists('ssrf_guard', $options) || (bool)$options['ssrf_guard'];
+        $ssrf_guard = array_key_exists('ssrf_guard', $options) ? (bool)$options['ssrf_guard'] : false;
         $retries = max(0, min(5, (int)($options['retries'] ?? 0)));
         $retry_methods = array_values(array_unique(array_map('strtoupper', (array)($options['retry_methods'] ?? ['GET', 'HEAD', 'OPTIONS']))));
         if (!empty($options['retry_post'])) $retry_methods[] = $method;
