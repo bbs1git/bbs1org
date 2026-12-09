@@ -19,6 +19,8 @@ const PLUGIN_MARKET_PAGE_SIZE = 40;
 const REMOTE_HTTP_DEFAULT_MAX_BYTES = 8388608;
 const PLUGIN_UPLOAD_FILE = 'plugin_upload.data';
 const PLUGIN_UPLOAD_MAX = 20971520;
+const PLUGIN_RESOURCE_DIR_NAME = 'plugin-resources';
+const PLUGIN_RESOURCE_UPLOAD_MAX = 134217728;
 
 final class Plugin
 {
@@ -1003,11 +1005,38 @@ final class Plugin
         });
         $head_left = self::admin_plugin_summary_html($plugins);
         $search = '<label class="admin-search-field plugin-local-search"><input type="search" placeholder="搜索本地插件" aria-label="搜索本地插件" data-plugin-local-search></label>';
-        $head_right = '<div class="plugin-head-actions">' . $search . self::admin_plugin_upload_form() . self::admin_plugin_action_form('', 'sync', '同步插件', 'plugin-head-button') . '</div>';
+        $head_right = '<div class="plugin-head-actions">' . $search . '<a class="btn plugin-head-button" href="' . h(admin_url(['tab' => 'plugins', 'view' => 'resources'])) . '">资源包</a>' . self::admin_plugin_upload_form() . self::admin_plugin_action_form('', 'sync', '同步插件', 'plugin-head-button') . '</div>';
         $html = ($with_tabs ? self::admin_plugins_tabs_html('local', $plugins) : '') . '<div class="admin-list-panel plugin-list-panel plugin-local-list-panel">' . admin_list_head($head_left, $head_right) . '<ul class="admin-manage-list plugin-list" data-plugin-local-list>';
         foreach ($plugins as $plugin) $html .= self::admin_plugin_local_card_html($plugin);
         if ($plugins) $html .= '<li class="empty-state is-hidden" data-plugin-local-empty hidden>未找到匹配插件</li>';
         else $html .= '<li class="empty-state">暂无插件，放入 app/plugins/*/plugin.php 后点击“同步插件”。</li>';
+        return $html . '</ul></div>';
+    }
+    public static function admin_plugin_resources_page_html(): string
+    {
+        $plugins = self::plugin_registry();
+        uasort($plugins, fn(array $a, array $b): int => strcmp((string)($a['id'] ?? ''), (string)($b['id'] ?? '')));
+        $action = admin_url(['tab' => 'plugins', 'view' => 'resources']);
+        $html = self::admin_plugins_tabs_html('resources')
+            . '<style>.plugin-resource-ops{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}.plugin-resource-upload{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0}.plugin-resource-upload input[type=file]{max-width:220px;font:inherit;font-size:var(--font-size-sm);color:var(--text)}.plugin-resource-upload button{height:32px;min-height:32px}.plugin-resource-note{color:var(--text-muted);font-size:var(--font-size-sm);line-height:1.6}</style>'
+            . '<div class="admin-list-panel plugin-list-panel"><div class="admin-list-head"><div class="admin-plugin-summary"><strong>插件资源包</strong><span>集中上传、下载和删除各插件使用的资源文件，插件里用 plugin_resource_url() / plugin_resource_path() 读取</span></div><span class="plugin-resource-note">ZIP 包，按插件 ID 存放</span></div><ul class="admin-manage-list plugin-list plugin-resource-list">';
+        $count = 0;
+        foreach ($plugins as $plugin) {
+            $id = (string)($plugin['id'] ?? '');
+            if ($id === '' || $id === 'plugin_market') continue;
+            $count++;
+            $enabled = self::plugin_enabled($plugin);
+            $name = (string)($plugin['name'] ?? $id);
+            $summary = self::plugin_resource_summary($id);
+            $has = $summary['count'] > 0;
+            $upload = '<form class="plugin-resource-upload" method="post" action="' . h($action) . '" enctype="multipart/form-data" data-replace-target=".plugin-list-panel"' . ($has ? ' data-confirm="上传会替换现有资源包，确定继续？"' : '') . '>' . form_token() . hidden_inputs(['plugin_action' => 'resource_upload', 'plugin_id' => $id]) . '<input type="file" name="resource_file" accept=".zip" required><button type="submit" class="plugin-enable" data-loading-text="上传中">上传</button></form>';
+            $download = $has ? '<a class="btn alt plugin-head-button" href="' . h(route_url('plugin_resource_pack', ['id' => $id])) . '">下载</a>' : '';
+            $delete = $has ? '<form class="post-action-form" method="post" action="' . h($action) . '" data-replace-target=".plugin-list-panel" data-confirm="确定删除该插件的全部资源包？">' . form_token() . hidden_inputs(['plugin_action' => 'resource_delete', 'plugin_id' => $id]) . '<button type="submit" class="danger" data-loading-text="删除中">删除</button></form>' : '';
+            $meta = '<span class="plugin-id">ID ' . h($id) . '</span><span>' . h($enabled ? '已启用' : '已停用') . '</span><span>' . ($has ? h($summary['count'] . ' 个文件 / ' . self::plugin_resource_size_text($summary['size'])) : '尚未上传资源包') . '</span>';
+            if ($has && $summary['uploaded_at'] > 0) $meta .= '<span>更新于 ' . h(date('Y-m-d H:i', $summary['uploaded_at'])) . '</span>';
+            $html .= '<li class="admin-list-item admin-object-row plugin-item" data-plugin-id="' . h($id) . '"><div class="admin-row-main"><div class="plugin-title-line"><strong class="admin-content-title">' . h($name) . '</strong></div><div class="admin-row-meta">' . $meta . '</div><div class="admin-inline-ops plugin-resource-ops">' . $upload . $download . $delete . '</div></div></li>';
+        }
+        if ($count === 0) $html .= '<li class="empty-state">暂无插件，先安装或同步插件后再管理资源包。</li>';
         return $html . '</ul></div>';
     }
     public static function admin_plugin_summary_html(?array $plugins = null): string
@@ -1057,6 +1086,7 @@ final class Plugin
         ];
         $hook_items = hook('admin.plugins.tabs', $items, ['active' => $active]);
         if (is_array($hook_items)) $items = $hook_items;
+        $items['resources'] = ['label' => '资源包', 'href' => admin_url(['tab' => 'plugins', 'view' => 'resources'])];
         $items['cron'] = ['label' => '计划任务日志', 'href' => admin_url(['tab' => 'plugins', 'view' => 'cron'])];
         $entry_html = '';
         if ($active === 'local') {
@@ -1846,6 +1876,14 @@ final class Plugin
             $keep_data = (string)($_POST['keep_plugin_data'] ?? '1') === '1';
             self::plugin_uninstall($plugin_id, $keep_data);
             $message = $keep_data ? '插件已卸载，PHP脚本已备份，数据已保留' : '插件已卸载，PHP脚本已备份，目录和数据已删除';
+        } elseif ($plugin_action === 'resource_upload') {
+            self::plugin_resource_upload($plugin_id, (array)($_FILES['resource_file'] ?? []));
+            $message = '资源包已上传';
+            $refresh_after_response = true;
+        } elseif ($plugin_action === 'resource_delete') {
+            self::plugin_resource_delete($plugin_id);
+            $message = '资源包已删除';
+            $refresh_after_response = true;
         } elseif ($plugin_action === 'entry_toggle') {
             self::plugin_set_entry_enabled($plugin_id, (string)($_POST['entry'] ?? ''), (string)($_POST['entry_enabled'] ?? '0') === '1');
             $message = '插件入口显示已更新';
@@ -1890,7 +1928,8 @@ final class Plugin
             exit;
         }
         set_flash($message);
-        go($redirect_after_response ? $redirect_url : admin_url(['tab' => 'plugins', 'view' => $view === 'cron' ? $view : null]));
+        $target_view = in_array($view, ['market', 'cron', 'resources'], true) ? $view : null;
+        go($redirect_after_response ? $redirect_url : admin_url(['tab' => 'plugins', 'view' => $target_view]));
     }
 
     public static function plugin_enable_uploaded_page(): void
@@ -2019,6 +2058,419 @@ final class Plugin
         return ['id' => $id];
     }
 
+    public static function plugin_resource_dir(string $id): string
+    {
+        if (!self::plugin_id_valid($id) || $id === 'plugin_market') return '';
+        return DATA_DIR . '/' . PLUGIN_RESOURCE_DIR_NAME . '/' . $id;
+    }
+
+    public static function plugin_resource_path(string $id, string $path): string
+    {
+        $dir = self::plugin_resource_dir($id);
+        $path = self::plugin_resource_path_valid($path);
+        if ($dir === '' || $path === '') return '';
+        $file = $dir . '/' . $path;
+        return is_link($file) || !is_file($file) ? '' : $file;
+    }
+
+    public static function plugin_resource_url(string $id, string $path): string
+    {
+        $path = self::plugin_resource_path_valid($path);
+        if ($path === '' || self::plugin_resource_path($id, $path) === '') return '';
+        $plugin = self::plugins()[$id] ?? null;
+        if (!$plugin || !self::plugin_enabled($plugin)) return '';
+        $manifest = self::plugin_resource_manifest($id);
+        $entry = is_array($manifest['files'][$path] ?? null) ? $manifest['files'][$path] : null;
+        if (!$entry) return '';
+        $version = substr((string)($entry['hash'] ?? ''), 0, 16);
+        $params = ['id' => $id, 'f' => $path];
+        if ($version !== '') $params['v'] = $version;
+        return route_url('plugin_resource', $params);
+    }
+
+    public static function plugin_resource_page(): void
+    {
+        $id = (string)($_GET['id'] ?? '');
+        $path = self::plugin_resource_path_valid((string)($_GET['f'] ?? ''));
+        if ($path === '' || !self::plugin_id_valid($id) || $id === 'plugin_market') err('资源不存在', 404);
+        $plugin = self::plugins()[$id] ?? null;
+        if (!$plugin || !self::plugin_enabled($plugin)) err('资源不存在', 404);
+        $file = self::plugin_resource_path($id, $path);
+        if ($file === '') err('资源不存在', 404);
+        $manifest = self::plugin_resource_manifest($id);
+        $entry = is_array($manifest['files'][$path] ?? null) ? $manifest['files'][$path] : null;
+        if (!$entry) err('资源不存在', 404);
+        $size = max(0, (int)($entry['size'] ?? 0));
+        $type = self::plugin_resource_mime($path);
+        $version = substr((string)($entry['hash'] ?? ''), 0, 16);
+        $requested = (string)($_GET['v'] ?? '');
+        header('Content-Type: ' . $type);
+        header('X-Content-Type-Options: nosniff');
+        header('Accept-Ranges: bytes');
+        header('Cache-Control: ' . ($version !== '' && $requested === $version ? 'public, max-age=31536000, immutable' : 'no-cache'));
+        $ext = strtolower((string)pathinfo($path, PATHINFO_EXTENSION));
+        if (in_array($ext, ['html', 'htm', 'xhtml', 'svg', 'xml'], true)) header('Content-Security-Policy: sandbox');
+        $start = 0;
+        $end = $size - 1;
+        $range = trim((string)($_SERVER['HTTP_RANGE'] ?? ''));
+        if ($range !== '' && preg_match('/^bytes=(\d*)-(\d*)$/D', $range, $match)) {
+            $from = $match[1] === '' ? -1 : (int)$match[1];
+            $to = $match[2] === '' ? -1 : (int)$match[2];
+            if ($from < 0 && $to < 0) {
+                http_response_code(416);
+                header('Content-Range: bytes */' . $size);
+                exit;
+            }
+            if ($from < 0) {
+                $from = max(0, $size - $to);
+                $to = $size - 1;
+            } elseif ($to < 0 || $to >= $size) {
+                $to = $size - 1;
+            }
+            if ($from > $to || $from >= $size) {
+                http_response_code(416);
+                header('Content-Range: bytes */' . $size);
+                exit;
+            }
+            $start = $from;
+            $end = $to;
+            http_response_code(206);
+            header('Content-Range: bytes ' . $start . '-' . $end . '/' . $size);
+        }
+        $length = $size > 0 ? $end - $start + 1 : 0;
+        header('Content-Length: ' . $length);
+        if ($length < 1) exit;
+        $handle = @fopen($file, 'rb');
+        if (!$handle) err('资源读取失败', 404);
+        if ($start > 0) fseek($handle, $start);
+        $remaining = $length;
+        while ($remaining > 0 && !feof($handle)) {
+            $chunk = fread($handle, min(65536, $remaining));
+            if ($chunk === false || $chunk === '') break;
+            echo $chunk;
+            $remaining -= strlen($chunk);
+        }
+        fclose($handle);
+        exit;
+    }
+
+    public static function plugin_resource_pack_page(): void
+    {
+        need_admin();
+        $id = (string)($_GET['id'] ?? '');
+        if (!self::plugin_id_valid($id) || $id === 'plugin_market' || !self::plugin_registry($id)) err('插件不存在', 404);
+        $dir = self::plugin_resource_dir($id);
+        $manifest = self::plugin_resource_manifest($id);
+        $files = is_array($manifest['files'] ?? null) ? $manifest['files'] : [];
+        if ($dir === '' || !is_dir($dir) || !$files) err('该插件还没有资源包', 404);
+        if (!class_exists('ZipArchive')) err('服务器未启用 ZIP 扩展，无法下载资源包');
+        require_writable_dir(DATA_DIR, 'app/data 目录不可写');
+        $temp = DATA_DIR . '/plugin-resource-pack-' . bin2hex(random_bytes(6)) . '.zip';
+        $zip = new \ZipArchive();
+        if ($zip->open($temp, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) err('资源包打包失败');
+        foreach (array_keys($files) as $path) {
+            $file = $dir . '/' . $path;
+            if (is_link($file) || !is_file($file)) continue;
+            $zip->addFile($file, $path);
+        }
+        $zip->close();
+        if (!is_file($temp) || filesize($temp) < 1) {
+            @unlink($temp);
+            err('资源包打包失败');
+        }
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . $id . '-resources.zip"');
+        header('Content-Length: ' . (string)filesize($temp));
+        header('Cache-Control: no-store');
+        readfile($temp);
+        @unlink($temp);
+        exit;
+    }
+
+    private static function plugin_resource_path_valid(string $path): string
+    {
+        $path = trim($path);
+        if ($path === '' || strlen($path) > 512 || str_contains($path, "\0") || str_contains($path, '\\') || str_starts_with($path, '/')) return '';
+        if (preg_match('/[\x00-\x1F\x7F]/', $path) === 1 || preg_match('//u', $path) !== 1) return '';
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') continue;
+            if ($segment === '..' || strlen($segment) > 255) return '';
+            if (str_starts_with($segment, '.') || str_ends_with($segment, '.')) return '';
+            if (self::plugin_resource_name_denied($segment)) return '';
+            $segments[] = $segment;
+        }
+        if (!$segments) return '';
+        $path = implode('/', $segments);
+        return preg_match('#^[^/]+(?:/[^/]+)*$#D', $path) === 1 ? $path : '';
+    }
+
+    private static function plugin_resource_name_denied(string $name): bool
+    {
+        return preg_match('/\.(?:php\d*|phtml|pht|phps|phar|inc|cgi|fcgi|pl|py|rb|sh|bash|zsh|exe|com|bat|cmd|scr|vbs|ini|conf|config|htaccess|htpasswd)(?:\.|$)/i', $name) === 1;
+    }
+
+    private static function plugin_resource_zip_name(string $name): string
+    {
+        $name = ltrim(str_replace('\\', '/', $name), '/');
+        if ($name === '' || str_contains($name, "\0")) return '';
+        if (preg_match('#(^|/)\.\.?(/|$)#D', $name) === 1) return '';
+        if (preg_match('/[\x00-\x1F\x7F]/', $name) === 1 || preg_match('//u', $name) !== 1) return '';
+        return $name;
+    }
+
+    private static function plugin_resource_manifest(string $id, bool $refresh = false): array
+    {
+        static $cache = [];
+        if (!$refresh && isset($cache[$id])) return $cache[$id];
+        $files = [];
+        $uploaded_at = 0;
+        $json_file = DATA_DIR . '/' . PLUGIN_RESOURCE_DIR_NAME . '/' . $id . '.json';
+        if (is_file($json_file)) {
+            $decoded = json_decode((string)@file_get_contents($json_file), true);
+            if (is_array($decoded) && is_array($decoded['files'] ?? null)) {
+                $files = $decoded['files'];
+                $uploaded_at = (int)($decoded['uploaded_at'] ?? 0);
+            }
+        }
+        if (!$files) {
+            $dir = self::plugin_resource_dir($id);
+            if ($dir !== '' && is_dir($dir)) {
+                $files = self::plugin_resource_scan($dir);
+                $uploaded_at = $files ? (int)(@filemtime($dir) ?: 0) : 0;
+            }
+        }
+        return $cache[$id] = ['uploaded_at' => $uploaded_at, 'files' => $files];
+    }
+
+    private static function plugin_resource_scan(string $dir): array
+    {
+        $files = [];
+        try {
+            $items = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS));
+            foreach ($items as $item) {
+                if (!$item instanceof \SplFileInfo || $item->isLink() || !$item->isFile()) continue;
+                $rel = ltrim(str_replace('\\', '/', substr($item->getPathname(), strlen($dir))), '/');
+                $rel = self::plugin_resource_path_valid($rel);
+                if ($rel === '') continue;
+                $size = @filesize($item->getPathname());
+                $hash = @hash_file('sha256', $item->getPathname());
+                if (!is_int($size) || $size < 0 || !is_string($hash) || $hash === '') continue;
+                $files[$rel] = ['hash' => $hash, 'size' => $size];
+            }
+        } catch (Throwable $e) {
+            debug_log_write('插件资源包扫描失败', $e);
+        }
+        ksort($files);
+        return $files;
+    }
+
+    private static function plugin_resource_summary(string $id): array
+    {
+        $manifest = self::plugin_resource_manifest($id);
+        $files = is_array($manifest['files'] ?? null) ? $manifest['files'] : [];
+        $size = 0;
+        foreach ($files as $entry) $size += (int)($entry['size'] ?? 0);
+        return ['count' => count($files), 'size' => $size, 'uploaded_at' => (int)($manifest['uploaded_at'] ?? 0)];
+    }
+
+    private static function plugin_resource_upload(string $id, array $file): void
+    {
+        if (!self::plugin_id_valid($id) || $id === 'plugin_market' || !one("SELECT id FROM app_plugins WHERE id=?", [$id])) err('插件不存在');
+        $error = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($error !== UPLOAD_ERR_OK) err($error === UPLOAD_ERR_NO_FILE ? '请选择资源包文件' : '资源包上传失败');
+        $tmp = (string)($file['tmp_name'] ?? '');
+        $size = (int)($file['size'] ?? 0);
+        if (!is_uploaded_file($tmp) || $size <= 0) err('资源包文件无效');
+        if ($size > PLUGIN_RESOURCE_UPLOAD_MAX) err('资源包不能超过 128MB');
+        $magic = '';
+        $handle = @fopen($tmp, 'rb');
+        if ($handle) {
+            $magic = (string)fread($handle, 4);
+            fclose($handle);
+        }
+        if (!str_ends_with(strtolower((string)($file['name'] ?? '')), '.zip') && !str_starts_with($magic, "PK\x03\x04")) err('资源包必须是 ZIP 文件');
+        if (!class_exists('ZipArchive')) err('服务器未启用 ZIP 扩展，无法上传资源包');
+        $zip = new \ZipArchive();
+        if ($zip->open($tmp) !== true) err('资源包格式无效');
+        $root = DATA_DIR . '/' . PLUGIN_RESOURCE_DIR_NAME;
+        require_writable_dir($root, '资源包目录不可写');
+        $temp = $root . '/.tmp-' . bin2hex(random_bytes(6));
+        try {
+            if ($zip->numFiles > 4096) throw new RuntimeException('资源包文件数量过多');
+            if (!mkdir($temp, 0700, true) && !is_dir($temp)) throw new RuntimeException('资源包临时目录创建失败');
+            $entries = [];
+            $root_files = 0;
+            $tops = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $stat = $zip->statIndex($i);
+                $raw = (string)($stat['name'] ?? '');
+                $name = self::plugin_resource_zip_name($raw);
+                if ($name === '') {
+                    if (!str_ends_with($raw, '/') && trim(str_replace('\\', '/', $raw), '/') !== '') throw new RuntimeException('资源包包含非法路径：' . $raw);
+                    continue;
+                }
+                if (str_starts_with($name, '__MACOSX/') || str_contains($name, '/._') || str_starts_with(basename($name), '._') || basename($name) === '.DS_Store') continue;
+                if (str_ends_with($name, '/')) continue;
+                $entries[] = ['index' => $i, 'name' => $name, 'size' => max(0, (int)($stat['size'] ?? 0))];
+                $slash = strpos($name, '/');
+                if ($slash === false) $root_files++;
+                else $tops[substr($name, 0, $slash)] = true;
+            }
+            $prefix = $root_files === 0 && count($tops) === 1 ? (string)array_key_first($tops) . '/' : '';
+            $total = 0;
+            $count = 0;
+            $written = 0;
+            foreach ($entries as $entry) {
+                $name = $entry['name'];
+                if ($prefix !== '') {
+                    if (!str_starts_with($name, $prefix)) continue;
+                    $name = substr($name, strlen($prefix));
+                }
+                $name = self::plugin_resource_path_valid($name);
+                if ($name === '') throw new RuntimeException('资源包包含不支持的文件：' . $entry['name']);
+                $i = $entry['index'];
+                if (method_exists($zip, 'getExternalAttributesIndex')) {
+                    $opsys = 0;
+                    $attributes = 0;
+                    if ($zip->getExternalAttributesIndex($i, $opsys, $attributes) && (($attributes >> 16) & 0170000) === 0120000) throw new RuntimeException('资源包内含符号链接');
+                }
+                $file_size = max(0, (int)$entry['size']);
+                if ($file_size > 134217728) throw new RuntimeException('资源包中的单个文件过大');
+                $count++;
+                $total += $file_size;
+                if ($count > 4096 || $total > 536870912) throw new RuntimeException('资源包解压后内容过大');
+                $dest = $temp . '/' . $name;
+                $parent = dirname($dest);
+                if (!is_dir($parent) && !mkdir($parent, 0755, true) && !is_dir($parent)) throw new RuntimeException('资源包解压失败');
+                if ($file_size === 0) {
+                    if (file_put_contents($dest, '') === false) throw new RuntimeException('资源包解压失败');
+                } else {
+                    $input = $zip->getStream((string)($zip->statIndex($i)['name'] ?? ''));
+                    $output = @fopen($dest, 'wb');
+                    $copied = $input && $output ? stream_copy_to_stream($input, $output, $file_size + 1) : false;
+                    if ($input) fclose($input);
+                    if ($output) fclose($output);
+                    if ($copied !== $file_size) {
+                        @unlink($dest);
+                        throw new RuntimeException('资源包解压失败');
+                    }
+                }
+                @chmod($dest, 0644);
+                $written++;
+            }
+            if ($written === 0) throw new RuntimeException('资源包是空的');
+        } catch (Throwable $e) {
+            $zip->close();
+            self::plugin_resource_remove_dir($temp);
+            err($e->getMessage());
+        }
+        $zip->close();
+        $dir = self::plugin_resource_dir($id);
+        if ($dir === '') {
+            self::plugin_resource_remove_dir($temp);
+            err('插件不存在');
+        }
+        $backup = $dir . '.old-' . bin2hex(random_bytes(4));
+        $had_old = is_dir($dir);
+        if ($had_old && !@rename($dir, $backup)) {
+            self::plugin_resource_remove_dir($temp);
+            err('资源包替换失败，请检查目录权限');
+        }
+        if (!@rename($temp, $dir)) {
+            if ($had_old) @rename($backup, $dir);
+            self::plugin_resource_remove_dir($temp);
+            err('资源包保存失败，请检查目录权限');
+        }
+        if ($had_old) self::plugin_resource_remove_dir($backup);
+        $files = self::plugin_resource_scan($dir);
+        if (!$files) {
+            self::plugin_resource_remove_dir($dir);
+            err('资源包是空的');
+        }
+        $json_file = $root . '/' . $id . '.json';
+        $json_tmp = $json_file . '.tmp.' . bin2hex(random_bytes(4));
+        if (file_put_contents($json_tmp, plugin_json_encode(['uploaded_at' => now(), 'files' => $files]), LOCK_EX) === false || !@rename($json_tmp, $json_file)) {
+            @unlink($json_tmp);
+            err('资源包清单写入失败');
+        }
+    }
+
+    private static function plugin_resource_delete(string $id): void
+    {
+        if (!self::plugin_id_valid($id) || $id === 'plugin_market' || !one("SELECT id FROM app_plugins WHERE id=?", [$id])) err('插件不存在');
+        $dir = self::plugin_resource_dir($id);
+        if ($dir !== '') self::plugin_resource_remove_dir($dir);
+        @unlink(DATA_DIR . '/' . PLUGIN_RESOURCE_DIR_NAME . '/' . $id . '.json');
+    }
+
+    private static function plugin_resource_remove_dir(string $dir): void
+    {
+        if ($dir === '' || (!is_dir($dir) && !is_link($dir))) return;
+        try {
+            self::plugin_remove_directory($dir);
+        } catch (Throwable $e) {
+            debug_log_write('插件资源包目录删除失败：' . $dir, $e);
+        }
+    }
+
+    private static function plugin_resource_mime(string $path): string
+    {
+        $ext = strtolower((string)pathinfo($path, PATHINFO_EXTENSION));
+        $map = [
+            'css' => 'text/css; charset=UTF-8',
+            'js' => 'text/javascript; charset=UTF-8',
+            'mjs' => 'text/javascript; charset=UTF-8',
+            'json' => 'application/json; charset=UTF-8',
+            'map' => 'application/json; charset=UTF-8',
+            'txt' => 'text/plain; charset=UTF-8',
+            'md' => 'text/plain; charset=UTF-8',
+            'csv' => 'text/csv; charset=UTF-8',
+            'xml' => 'application/xml; charset=UTF-8',
+            'html' => 'text/html; charset=UTF-8',
+            'htm' => 'text/html; charset=UTF-8',
+            'xhtml' => 'application/xhtml+xml; charset=UTF-8',
+            'svg' => 'image/svg+xml',
+            'png' => 'image/png',
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+            'avif' => 'image/avif',
+            'ico' => 'image/x-icon',
+            'woff' => 'font/woff',
+            'woff2' => 'font/woff2',
+            'ttf' => 'font/ttf',
+            'otf' => 'font/otf',
+            'eot' => 'application/vnd.ms-fontobject',
+            'pfb' => 'application/x-font-type1',
+            'pfm' => 'application/x-font-type1',
+            'wasm' => 'application/wasm',
+            'mp3' => 'audio/mpeg',
+            'm4a' => 'audio/mp4',
+            'aac' => 'audio/aac',
+            'ogg' => 'audio/ogg',
+            'opus' => 'audio/ogg',
+            'wav' => 'audio/wav',
+            'flac' => 'audio/flac',
+            'mp4' => 'video/mp4',
+            'webm' => 'video/webm',
+            'ogv' => 'video/ogg',
+            'pdf' => 'application/pdf',
+            'epub' => 'application/epub+zip',
+            'zip' => 'application/zip',
+        ];
+        return $map[$ext] ?? 'application/octet-stream';
+    }
+
+    private static function plugin_resource_size_text(int $bytes): string
+    {
+        if ($bytes < 1024) return $bytes . ' B';
+        if ($bytes < 1048576) return number_format($bytes / 1024, 1) . ' KB';
+        if ($bytes < 1073741824) return number_format($bytes / 1048576, 1) . ' MB';
+        return number_format($bytes / 1073741824, 2) . ' GB';
+    }
+
     public static function plugin_set_entry_enabled(string $id, string $entry, bool $enabled): void
     {
         if (!self::plugin_id_valid($id) || self::plugin_entry_hook_name($entry) === '') err('参数错误');
@@ -2070,6 +2522,7 @@ final class Plugin
             else call_user_func($fn, $plugin);
         });
         self::plugin_remove_directory($dir);
+        if (!$keep_data) self::plugin_resource_delete($id);
         q("DELETE FROM app_cron_tasks WHERE plugin_id=?", [$id]);
         q("DELETE FROM app_plugins WHERE id=?", [$id]);
         self::plugins(true);

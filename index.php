@@ -676,6 +676,18 @@ function plugin_asset_require(string $id, string $type = ''): array
     $handles = Plugin::plugin_asset_require($id, $type);
     return is_array($handles) ? $handles : [];
 }
+function plugin_resource_dir(string $id): string
+{
+    return Plugin::plugin_resource_dir($id);
+}
+function plugin_resource_path(string $id, string $path): string
+{
+    return Plugin::plugin_resource_path($id, $path);
+}
+function plugin_resource_url(string $id, string $path): string
+{
+    return Plugin::plugin_resource_url($id, $path);
+}
 function plugin_entry_definitions(): array
 {
     return Plugin::plugin_entry_definitions();
@@ -3332,6 +3344,7 @@ function admin_plugins_html(): string
     $view = (string)($_GET['view'] ?? '');
     if ($view === '') return Plugin::admin_plugins_page_html();
     if ($view === 'market') return Plugin::plugin_market_page_html();
+    if ($view === 'resources') return Plugin::admin_plugin_resources_page_html();
     if ($view === 'cron') return Plugin::admin_plugins_cron_logs_page_html();
     $html = hook('admin.plugins.view', null, ['view' => $view, 'with_tabs' => true]);
     if (!is_string($html)) err('访问的页面不存在', 404);
@@ -3407,6 +3420,8 @@ function core_routes(): array
         'plugin_market_install' => [Plugin::class, 'plugin_market_install_page'],
         'plugin_market_share' => [Plugin::class, 'plugin_market_share_page'],
         'plugin_download' => [Plugin::class, 'plugin_download_page'],
+        'plugin_resource' => [Plugin::class, 'plugin_resource_page'],
+        'plugin_resource_pack' => [Plugin::class, 'plugin_resource_pack_page'],
     ];
 }
 if (PHP_SAPI === 'cli' && (string)($_SERVER['argv'][1] ?? '') === 'cron') {

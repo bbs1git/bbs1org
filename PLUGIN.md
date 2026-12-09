@@ -337,6 +337,26 @@ function hello_list_badge($html, array $ctx): string
 
 **何时不要用按需加载**：几乎每页都需要的资源（导航、主题列表样式、全局脚本）留在公共合集更划算，否则每页都要多一次请求。只在少数路由出现的功能才适合按需。
 
+### 插件资源包
+
+需要随插件分发运行时文件（字体、WASM、模型、示例数据、音视频、pdf.js 的 CMap 等）时，不要再在插件里单独实现上传、列表、删除和下载。内核在「插件 → 本地插件 → 资源包」统一管理：选择插件上传 ZIP、下载当前资源包、删除全部资源。
+
+上传的 ZIP 解压到 `app/data/plugin-resources/<插件ID>/`，清单写在同级的 `<插件ID>.json`。ZIP 根目录可以直接放文件，也可以整体套一层目录（单层目录会被剥掉）。单文件最大 128MB，解压后最多 512MB / 4096 个文件；可执行和配置类扩展名（`php*`、`phtml`、`phar`、`inc`、`cgi`、`pl`、`py`、`rb`、`sh`、`exe`、`bat`、`cmd`、`ini`、`conf`、`htaccess` 等）、点文件和 `..` 路径会被拒绝。
+
+插件侧只读取，不写管理逻辑：
+
+```php
+$url = plugin_resource_url('插件ID', 'assets/app.js');
+$file = plugin_resource_path('插件ID', 'assets/data.json');
+$dir = plugin_resource_dir('插件ID');
+```
+
+- 路径必须是资源包内的相对路径；不要带前导 `/`、反斜杠或 `..`。
+- `plugin_resource_url()` 只在插件已启用且文件存在时返回带内容哈希的公开地址，否则返回空字符串；调用方要回退。
+- `plugin_resource_path()` 返回绝对路径，适合 `file_get_contents()` / `fopen()`；`plugin_resource_dir()` 返回插件资源根目录。
+- 资源按文件提供，支持 `Range` 请求；HTML / SVG / XML 会带 `Content-Security-Policy: sandbox` 响应头。
+- 资源包不参与插件启用、停用和资源合集构建；上传或删除后立即生效，URL 中的哈希会随文件内容变化。
+
 **资源加载约束（必须遵守）**：
 
 - 插件的 CSS / JavaScript 只在实际使用该插件功能的页面加载；要按类型分别登记，列表页只用样式就不要顺带输出脚本，详情页才需要的脚本不要在前一页登记。
