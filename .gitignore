@@ -17,5 +17,3 @@ app-client/*
 .qoder
 .claude
 AGENTS.md
-# 本地 AI 质量门禁，不入库
-/tools/
