@@ -460,78 +460,12 @@ function hello_collect(array $plugin, array $task): string
 
 ## 内核共用服务（AI / 邮件 / HTTP）
 
-内核在后台「设置」统一提供 AI、邮件 SMTP 与出站 HTTP 能力。插件不得各自内置 API Key、SMTP 配置、HTTP 请求实现或重复的日志与重试逻辑，需要对应能力时统一调用内核全局函数（实现类为 `app/optional/Ai.php`、`Mail.php`、`Http.php`，插件一律走全局别名）。调用方插件 ID 由内核通过调用栈自动识别并写入日志，无需插件传递。
+内核在后台「设置」统一提供 AI、邮件 SMTP 与出站 HTTP 能力；插件不得自建 API Key、SMTP、cURL/`file_get_contents()`、日志或重试实现。调用方插件 ID 由内核从调用栈识别并写入日志，无需插件传递。函数签名、选项和返回结构以 `app/optional/Ai.php`、`Mail.php`、`Http.php` 为准，需要时用 `rg` 查看源码，不要把类型表复制进上下文。
 
-### AI 服务
-
-后台「设置」提供统一的 AI 大模型配置（OpenAI 兼容接口：接口地址、API Key、模型、温度、最大输出、超时）：
-
-- `ai_ready(): bool`——内核 AI 是否已配置；未配置时插件应隐藏 AI 入口或降级。
-- `ai_chat(array $messages, array $options = []): array`——`$messages` 为 `['role' => 'system'|'user'|'assistant', 'content' => ...]` 数组；`$options` 可覆盖 `model`、`temperature`、`max_tokens`、`timeout`，`json => true` 开启 JSON 输出模式。返回 `['ok', 'content', 'error', 'model', 'duration_ms', 'log_id', 'usage' => ['prompt_tokens', 'completion_tokens']]`，失败时 `ok=false` 且 `error` 为可直接展示的中文原因。
-- `ai_chat_text(string $system, string $user, array $options = []): array`——单轮请求的便捷封装。
-- 每次调用（含失败）自动写入 `app_ai_logs`，并在后台「设置」页提供 AI 调用日志（模型、Token 用量、耗时、错误、响应摘录），插件不必自建日志或调试开关；开启 Debug 模式时内核会额外写 Debug 日志。
-- 插件对返回内容的后续加工（剥离代码围栏、解析 JSON、截断长度）由插件自行负责；内核返回原始 `content`。
-
-### 邮件服务
-
-后台「设置 > 邮件服务」统一配置 SMTP 服务器、端口、加密方式、账号、发件人、回复地址与超时。插件邮件一律从这里发送，不得内置 SMTP 配置或自行实现 SMTP/MIME 协议：
-
-- `mail_ready(): bool`——统一邮件服务是否已配置（SMTP 服务器非空）；未配置时插件应隐藏邮件入口或降级，不得自行报错中断页面。
-- `mail_send(string $to, string $subject, string $body, array $options = []): array`——发送单封邮件。`$body` 为纯文本正文；`$options` 支持：
-  - `html`：HTML 正文；非空时自动组装 `multipart/alternative` 纯文本 + HTML 邮件。
-  - `attachments`：附件数组，每项支持 `['path' => 文件路径, 'name' => 文件名, 'mime' => MIME]`，或直接提供 `['content' => 二进制内容, 'name' => ..., 'mime' => ...]`。
-  - `headers`：自定义邮件头，支持 `['X-Name' => 'value']` 或 `['X-Name: value']`；保留头（From、To、Subject、Date、MIME-Version、Content-Type、Content-Transfer-Encoding）不可覆盖。
-  - `plugin_id`、`user_id`：仅特殊场景显式覆盖日志归属，默认自动识别当前插件与当前用户。
-- `mail_send()` 返回 `['ok', 'error', 'duration_ms', 'log_id']`。失败时 `ok=false`，`error` 为可直接展示的中文原因；成功与失败都会写入 `app_mail_logs`（插件、收件人、主题、状态、错误、SMTP 追踪、耗时），SMTP 认证凭据不会写入追踪。
-- `mail_test(string $to, string $subject = '', string $body = ''): array`——发送测试邮件，走同一发送管线；主题与正文留空时自动使用站点默认测试内容。
-- 批量邮件应通过计划任务或队列分批发送，单次请求内不得循环同步发送大量邮件；收件人必须逐个校验，不能用逗号拼接多人地址。
-
-### HTTP 请求
-
-插件访问外部 HTTP/HTTPS 服务统一使用内核函数，不得自行使用 cURL、`file_get_contents()`、`fsockopen()` 或第三方 HTTP 客户端。统一服务内置协议校验、SSRF 防护、DNS 解析校验、重定向逐跳校验、超时、响应大小限制与请求日志：
-
-- `http_request(string $method, string $url, array $options = []): array`——底层通用请求，`$method` 支持 `GET`、`HEAD`、`POST`、`PUT`、`PATCH`、`DELETE`、`OPTIONS`。
-- `http_get(string $url, array $options = []): array`——GET 便捷封装。
-- `http_post(string $url, mixed $body = null, array $options = []): array`——POST 便捷封装；未显式指定 `body` / `raw_body` / `form` / `json` 时，`$body` 为数组按 `application/x-www-form-urlencoded` 发送，为字符串则作为原始请求体发送。
-- `http_json(string $url, mixed $data = null, array $options = []): array`——JSON 便捷封装；`$data` 为 `null` 时默认 GET，否则默认 POST 并发送 JSON，可用 `$options['method']` 覆盖方法。
-
-常用 `$options`：
-
-| 选项 | 说明 |
-| --- | --- |
-| `query` | 数组，追加到 URL 查询参数；值为 `null` 时移除该参数 |
-| `headers` | 请求头数组，支持 `['Name' => 'value']` 或 `['Name: value']` |
-| `json` | 发送 JSON 请求体，未显式设置时自动补充 `Content-Type: application/json` |
-| `form` | 数组或字符串，按 `application/x-www-form-urlencoded` 发送 |
-| `body` / `raw_body` | 原始请求体字符串 |
-| `cookies` / `cookie` | Cookie 字符串或数组，自动组装 `Cookie` 请求头 |
-| `cookie_jar` | Cookie 持久化文件路径；文件必须放在插件自有目录并使用插件 ID 前缀 |
-| `timeout` | 总超时秒数，默认 8，范围 1–300 |
-| `connect_timeout` | 连接超时秒数，默认 4，且不超过 `timeout` |
-| `max_bytes` | 响应体大小上限，默认 8 MB；`0` 表示不限制，插件不应放宽到不可控大小 |
-| `follow_redirects` | 是否跟随重定向，默认 `true` |
-| `max_redirects` | 最大重定向次数，默认 3，范围 0–10 |
-| `ssrf_guard` | 是否启用 SSRF 防护，默认 `true`；不得为访问内网而关闭 |
-| `retries` | 失败重试次数，默认 0，范围 0–5 |
-| `retry_methods` | 允许重试的方法，默认 `GET`、`HEAD`、`OPTIONS` |
-| `retry_post` | 为 `true` 时允许当前 POST 请求重试 |
-| `retry_delay_ms` | 重试基础延迟毫秒数，默认 200，按指数退避并尊重 `Retry-After` |
-| `user_agent` | 自定义 User-Agent，默认 `bbs1org/版本号` |
-| `log` | 日志开关：`true` / `false`，或 `errors`、`all`、`off`；默认读取后台「HTTP 请求日志」设置 |
-
-返回 `['ok', 'status', 'body', 'error', 'error_type', 'headers', 'json', 'duration_ms', 'attempts', 'redirects', 'url', 'method', 'log_id']`：
-
-- `ok` 仅表示 HTTP 2xx 且无传输错误；`error` 与 `error_type` 给出失败原因（如 `http_error`、`timeout`、`dns_error`、`ssrf_blocked`、`response_too_large`、`too_many_redirects`）。
-- `json` 仅在响应声明 JSON 或正文以 `[`/`{` 开头时自动解码，否则为 `null`；插件仍需自行校验结构。
-- 默认只把失败请求写入 `app_http_logs`，后台「设置 > 运行与安全 > HTTP 请求日志」可改为记录全部或关闭；调用方插件 ID 自动记录，URL 中的 token、key、secret、password 等查询参数会自动脱敏。
-- 重定向到不同主机时会自动移除 `Authorization`、`Cookie`、`Proxy-Authorization` 等敏感请求头；插件不得绕过该行为。
-
-安全与使用要求：
-
-- 只允许 `http`/`https`，URL 不得包含用户名或密码；默认拒绝 localhost、回环、内网、链路本地、保留地址与云元数据地址。
-- 请求必须设置合理的总超时、连接超时、响应大小与 User-Agent；不要为了“更稳”无限重试或同步阻塞用户请求。耗时采集放入计划任务或队列。
-- 需要鉴权的 Token、API Key、Cookie 只通过 `headers`、`cookies` 或 `cookie_jar` 传递，不得拼进 URL、页面、错误信息或日志。
-- 远端失败按业务需要降级或进入重试队列；不要把完整响应体、请求头或凭据直接展示给用户。
+- AI：统一调用 `ai_ready()`、`ai_chat()` 或 `ai_chat_text()`；未配置时隐藏入口或降级。内核返回原始 `content`，剥离代码围栏、解析 JSON 和截断由插件负责；调用与失败自动写 `app_ai_logs`。
+- 邮件：统一调用 `mail_ready()`、`mail_send()`、`mail_test()`；支持 HTML、附件和自定义头，未配置时降级。批量收件人逐个校验，单次请求不得循环同步发送大量邮件。
+- HTTP：统一调用 `http_request()`、`http_get()`、`http_post()`、`http_json()`；统一服务内置协议、SSRF、DNS、逐跳重定向、超时、响应大小和日志。只允许 `http`/`https`，默认不得访问内网或关闭 `ssrf_guard`；鉴权信息只走 headers/cookies，不得拼进 URL、页面或日志。
+- 所有外部调用都必须设置合理超时和大小上限，耗时采集放计划任务或队列；失败按业务降级或进入重试队列，不向用户展示完整响应或凭据。
 
 ## Hooks 与展示位置
 
