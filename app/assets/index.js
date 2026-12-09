@@ -1063,3 +1063,87 @@ window.bbs1 = Object.assign(window.bbs1 || {}, {
     formActionUrl,
     markButtonPending,
 });
+
+(function () {
+    var root = document.querySelector("[data-plugin-resource-page]");
+    if (!root) return;
+    var formatSize = function (bytes) {
+        var units = ["B", "KB", "MB", "GB"];
+        var value = Number(bytes) || 0;
+        var unit = 0;
+        while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+        return (unit === 0 ? String(Math.round(value)) : value.toFixed(value >= 10 ? 1 : 2)) + " " + units[unit];
+    };
+    Array.prototype.forEach.call(root.querySelectorAll("[data-plugin-resource-drop]"), function (drop) {
+        var input = drop.querySelector("[data-plugin-resource-input]");
+        if (!input) return;
+        var title = drop.querySelector("[data-plugin-resource-drop-title]");
+        var name = drop.querySelector("[data-plugin-resource-drop-name]");
+        var defaultTitle = title ? title.textContent : "";
+        var defaultName = name ? name.textContent : "";
+        var setFiles = function (files) {
+            if (!files || !files.length) {
+                if (title) title.textContent = defaultTitle;
+                if (name) name.textContent = defaultName;
+                drop.classList.remove("is-ready");
+                return;
+            }
+            var total = 0;
+            Array.prototype.forEach.call(files, function (file) { total += file.size; });
+            if (title) title.textContent = files.length === 1 ? files[0].name : files.length + " 个文件";
+            if (name) name.textContent = formatSize(total);
+            drop.classList.add("is-ready");
+        };
+        input.addEventListener("change", function () { setFiles(input.files); });
+        ["dragenter", "dragover"].forEach(function (type) {
+            drop.addEventListener(type, function (event) {
+                event.preventDefault();
+                drop.classList.add("is-dragover");
+            });
+        });
+        drop.addEventListener("dragleave", function (event) {
+            if (!drop.contains(event.relatedTarget)) drop.classList.remove("is-dragover");
+        });
+        drop.addEventListener("drop", function (event) {
+            event.preventDefault();
+            drop.classList.remove("is-dragover");
+            var files = event.dataTransfer && event.dataTransfer.files;
+            if (!files || !files.length) return;
+            try { input.files = files; } catch (error) {}
+            setFiles(files);
+        });
+    });
+    var search = root.querySelector("[data-plugin-resource-search]");
+    var count = root.querySelector("[data-plugin-resource-count]");
+    var groups = root.querySelectorAll("[data-resource-group]");
+    var empty = root.querySelector("[data-plugin-resource-filter-empty]");
+    var more = root.querySelector("[data-plugin-resource-more]");
+    if (search) {
+        var filter = function () {
+            var query = search.value.trim().toLowerCase();
+            var visible = 0;
+            Array.prototype.forEach.call(groups, function (group) {
+                var rows = group.querySelectorAll("[data-resource-file]");
+                var shown = 0;
+                Array.prototype.forEach.call(rows, function (row) {
+                    var match = query === "" || (row.getAttribute("data-resource-path") || "").indexOf(query) !== -1;
+                    row.hidden = !match;
+                    if (match) shown++;
+                });
+                group.hidden = shown === 0;
+                visible += shown;
+            });
+            if (empty) empty.hidden = !(query !== "" && visible === 0);
+            if (more) more.hidden = query !== "";
+            if (count) count.textContent = query === "" ? (count.getAttribute("data-total") || String(visible)) + " 个文件" : visible + " 个匹配";
+        };
+        search.addEventListener("input", filter);
+        search.addEventListener("keydown", function (event) {
+            if (event.key === "Escape" && search.value !== "") {
+                search.value = "";
+                filter();
+                event.preventDefault();
+            }
+        });
+    }
+})();

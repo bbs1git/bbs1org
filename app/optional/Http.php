@@ -157,6 +157,64 @@ final class Http
         return self::request('GET', $url, $options);
     }
 
+    public static function download(string $url, string $dest, array $options = []): array
+    {
+        $timeout = max(1, min(300, (int)($options['timeout'] ?? 60)));
+        $connect_timeout = max(1, min($timeout, (int)($options['connect_timeout'] ?? min(self::DEFAULT_CONNECT_TIMEOUT, $timeout))));
+        $max_bytes = max(0, (int)($options['max_bytes'] ?? self::DEFAULT_MAX_BYTES));
+        $max_redirects = max(0, min(10, (int)($options['max_redirects'] ?? self::DEFAULT_MAX_REDIRECTS)));
+        $follow = !array_key_exists('follow_redirects', $options) || (bool)$options['follow_redirects'];
+        $ssrf_guard = array_key_exists('ssrf_guard', $options) ? (bool)$options['ssrf_guard'] : false;
+        $user_agent = trim((string)($options['user_agent'] ?? '')) ?: 'bbs1org/' . (defined('APP_VERSION') ? APP_VERSION : 'dev');
+        $headers = self::normalize_headers($options['headers'] ?? []);
+        if (!self::has_header($headers, 'user-agent')) $headers[] = 'User-Agent: ' . $user_agent;
+        if (!self::has_header($headers, 'accept')) $headers[] = 'Accept: */*';
+        $handle = @fopen($dest, 'wb');
+        if (!$handle) return ['status' => 0, 'error' => '无法写入下载文件', 'error_type' => 'file_error', 'headers' => [], 'bytes' => 0];
+        $current_url = $url;
+        $response = null;
+        for ($redirect = 0; $redirect <= $max_redirects; $redirect++) {
+            $target = self::validate_url($current_url, $ssrf_guard);
+            if (!$target['ok']) {
+                $response = ['status' => 0, 'error' => (string)$target['error'], 'error_type' => (string)$target['error_type'], 'headers' => [], 'bytes' => 0];
+                break;
+            }
+            ftruncate($handle, 0);
+            rewind($handle);
+            $response = self::curl_download_once($current_url, $headers, $timeout, $connect_timeout, $max_bytes, $target, $handle);
+            if (!$follow || !in_array((int)$response['status'], [301, 302, 303, 307, 308], true)) break;
+            $location = self::header_value((array)$response['headers'], 'location');
+            if ($location === '') break;
+            if ($redirect >= $max_redirects) {
+                $response = ['status' => (int)$response['status'], 'error' => '重定向次数过多', 'error_type' => 'too_many_redirects', 'headers' => (array)$response['headers'], 'bytes' => 0];
+                break;
+            }
+            $next_url = self::resolve_url($current_url, $location);
+            if ($next_url === '') {
+                $response = ['status' => (int)$response['status'], 'error' => '重定向地址无效', 'error_type' => 'invalid_redirect', 'headers' => (array)$response['headers'], 'bytes' => 0];
+                break;
+            }
+            $current_host = strtolower((string)(parse_url($current_url, PHP_URL_HOST) ?: ''));
+            $next_host = strtolower((string)(parse_url($next_url, PHP_URL_HOST) ?: ''));
+            if ($current_host !== $next_host) $headers = self::remove_header($headers, ['authorization', 'cookie', 'proxy-authorization']);
+            $current_url = $next_url;
+        }
+        fclose($handle);
+        if ($response === null) $response = ['status' => 0, 'error' => '请求失败', 'error_type' => 'curl_error', 'headers' => [], 'bytes' => 0];
+        $status = (int)($response['status'] ?? 0);
+        if ($response['error'] === '' && ($status < 200 || $status >= 300)) {
+            $response['error'] = 'HTTP ' . $status;
+            $response['error_type'] = 'http_status';
+        }
+        if ($response['error'] !== '') {
+            @unlink($dest);
+            return $response;
+        }
+        $size = @filesize($dest);
+        $response['bytes'] = is_int($size) ? $size : 0;
+        return $response;
+    }
+
     public static function post(string $url, mixed $body = null, array $options = []): array
     {
         if ($body !== null && !array_key_exists('body', $options) && !array_key_exists('raw_body', $options) && !array_key_exists('form', $options) && !array_key_exists('json', $options)) {
@@ -334,6 +392,79 @@ final class Http
             return ['status' => $status, 'body' => '', 'error' => $error !== '' ? $error : '请求失败', 'error_type' => $error_type, 'headers' => $response_headers];
         }
         return ['status' => $status, 'body' => $response_body, 'error' => '', 'error_type' => '', 'headers' => $response_headers];
+    }
+
+    private static function curl_download_once(string $url, array $headers, int $timeout, int $connect_timeout, int $max_bytes, array $target, $handle): array
+    {
+        $ch = curl_init($url);
+        if ($ch === false) return ['status' => 0, 'error' => '请求初始化失败', 'error_type' => 'curl_error', 'headers' => [], 'bytes' => 0];
+        $status = 0;
+        $response_headers = [];
+        $written = 0;
+        $too_large = false;
+        $header_fn = static function ($ch, string $line) use (&$status, &$response_headers): int {
+            $length = strlen($line);
+            $trimmed = trim($line);
+            if ($trimmed === '') return $length;
+            if (preg_match('#^HTTP/\S+\s+(\d{3})#', $trimmed, $match)) {
+                $status = (int)$match[1];
+                $response_headers = [];
+                return $length;
+            }
+            $colon = strpos($trimmed, ':');
+            if ($colon === false) return $length;
+            $name = strtolower(trim(substr($trimmed, 0, $colon)));
+            $value = trim(substr($trimmed, $colon + 1));
+            if ($name === '') return $length;
+            if (isset($response_headers[$name])) {
+                $response_headers[$name] = (string)$response_headers[$name] . ', ' . $value;
+            } else {
+                $response_headers[$name] = $value;
+            }
+            return $length;
+        };
+        $write_fn = static function ($ch, string $chunk) use (&$written, &$too_large, $max_bytes, $handle): int {
+            if ($max_bytes > 0 && $written + strlen($chunk) > $max_bytes) {
+                $too_large = true;
+                return 0;
+            }
+            $n = fwrite($handle, $chunk);
+            if ($n === false) return 0;
+            $written += $n;
+            return $n;
+        };
+        $curl_options = [
+            CURLOPT_RETURNTRANSFER => false,
+            CURLOPT_HEADER => false,
+            CURLOPT_HEADERFUNCTION => $header_fn,
+            CURLOPT_WRITEFUNCTION => $write_fn,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_MAXREDIRS => 0,
+            CURLOPT_CONNECTTIMEOUT => $connect_timeout,
+            CURLOPT_TIMEOUT => $timeout,
+            CURLOPT_ENCODING => '',
+            CURLOPT_HTTPHEADER => $headers,
+        ];
+        if (!empty($target['resolve'])) $curl_options[CURLOPT_RESOLVE] = $target['resolve'];
+        if (function_exists('setting') && setting('ignore_ssl_errors') === '1') {
+            $curl_options[CURLOPT_SSL_VERIFYPEER] = false;
+            $curl_options[CURLOPT_SSL_VERIFYHOST] = 0;
+        }
+        if (defined('CURLOPT_PROTOCOLS') && defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) $curl_options[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+        if (defined('CURLOPT_REDIR_PROTOCOLS') && defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) $curl_options[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+        curl_setopt_array($ch, $curl_options);
+        $exec = curl_exec($ch);
+        $errno = curl_errno($ch);
+        $error = (string)curl_error($ch);
+        if ($status === 0) $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        if ($too_large) {
+            return ['status' => $status, 'error' => '响应内容过大', 'error_type' => 'response_too_large', 'headers' => $response_headers, 'bytes' => $written];
+        }
+        if ($exec === false) {
+            $error_type = defined('CURLE_OPERATION_TIMEDOUT') && $errno === CURLE_OPERATION_TIMEDOUT ? 'timeout' : 'curl_error';
+            return ['status' => $status, 'error' => $error !== '' ? $error : '请求失败', 'error_type' => $error_type, 'headers' => $response_headers, 'bytes' => $written];
+        }
+        return ['status' => $status, 'error' => '', 'error_type' => '', 'headers' => $response_headers, 'bytes' => $written];
     }
 
     private static function validate_url(string $url, bool $guard): array
