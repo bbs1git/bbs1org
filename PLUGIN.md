@@ -6,7 +6,7 @@
 
 1. 明确插件 ID、功能边界、配置项、数据归属、页面入口、权限要求、外部请求和计划任务。
 2. 优先复用核心函数、Hook、路由、后台标签和相邻插件的成熟模式；插件机制能够完成时，不修改 `index.php` 或核心资源。
-3. 只在 `app/plugins/插件ID/plugin.php` 内实现插件逻辑，固定 CSS 和 JavaScript 由 manifest 的 `assets` 提供；只在少数页面使用的资源按「插件资源按需加载」声明 `assets_mode` 并登记。
+3. 只在 `app/plugins/插件ID/plugin.php` 内实现插件逻辑，固定 CSS 和 JavaScript 由 manifest 的 `assets` 提供（也可以直接放在插件目录的 `plugin.css` / `plugin.js`，核心自动登记）；只在少数页面使用的资源按「插件资源按需加载」声明 `assets_mode` 并登记。
 4. 新建插件时验证默认配置、安装、启用、停用和卸载；修改插件时兼容旧配置与旧数据，并至少递增补丁版本；涉及用户可感知能力时同步更新描述。
 5. 完成后执行 PHP 语法检查、差异检查，并按本文件末尾的清单复核。
 
@@ -18,7 +18,7 @@
 - manifest 中注册已有核心 Hook 时，必须使用核心定义的原始名称，例如 `topic.after_save`；只有插件自行定义并通过 `hook()` 或 `fire()` 调用的私有 Hook 才必须以插件 ID 开头，例如 `foo_bar.after_import`。不得以兼容为由定义或保留无前缀的插件私有别名。
 - 禁止以 `function_exists()`、`class_exists()` 或类似兼容分支定义无前缀的插件函数、类或常量。插件之间不得直接调用对方的函数、类或常量，也不得依赖对方的 CSS/JavaScript；确需共享代码能力时，由提供方插件注册以自身 ID 为前缀的私有 Hook（如 `foo_bar.render_card`），消费方插件通过 `hook()` 调用并传入缺省值：提供方未安装或未启用时 Hook 无人注册、原值返回，消费方据此优雅降级，不得出现依赖错误。仅全站通用的能力才移入核心，并使用正式的核心函数或 Hook。
 - `plugin.php` 开头必须包含 `if (!defined('APP_ROOT')) exit;`。
-- manifest 必须准确声明 `id`、`name`、`version`、`description`、`author`；按需声明 `assets`、`assets_mode`、`hooks`、`links`、`routes`、`admin_tabs`、`cron`、`install`、`uninstall`。
+- manifest 必须准确声明 `id`、`name`、`version`、`description`、`author`；按需声明 `assets`、`assets_mode`、`hooks`、`links`、`routes`、`admin_tabs`、`cron`、`install`、`uninstall`。`assets` 可省略：插件目录里存在 `plugin.css` / `plugin.js` 时核心会自动登记。
 - `description` 面向普通用户，只说明用户可感知的功能和收益，语言简短易懂；不得写技术实现、协议或依赖、数据库与任务调度等技术名词，也不得写版本更新点或开发说明。
 - 所有插件源码修改，无论是功能、修复、样式、脚本还是重构，都必须同步提升该插件 manifest 的 `version`，至少递增补丁版本；不得沿用原版本号。涉及用户可感知能力时，`description` 也必须与当前能力一致。
 - 插件读写路径使用 `DATA_DIR`、`PLUGIN_DIR`、`UPLOAD_DIR` 等核心常量，禁止硬编码部署目录；缓存和运行数据统一放入 `DATA_DIR`，公开附件地址由附件所属插件生成，共享上传目录分片使用 `upload_hash_dir()`。
@@ -170,9 +170,9 @@ app_db_upsert('plugin_hello_items', [
 - 前台页面通过 manifest `routes` 注册，链接使用 `route_url()`；后台页面通过 `admin_tabs` 注册。不要硬编码 `index.php` 查询串。
 - 涉及发帖、回帖、管理或用户数据的路由必须显式检查登录和权限，后台入口调用 `need_admin()`。修改状态的操作只接受 POST，并调用 `require_post()`；表单包含 `form_token()`。
 - 所有外部数据和用户数据输出到 HTML 前使用 `h()`。URL 先由核心 URL 函数生成，再转义。
-- 固定 CSS 和 JavaScript 只能通过 manifest `assets` 声明。资源函数无参数并返回源码，不包含 `<style>`、`<script>` 标签，也不能依赖当前用户、页面、CSRF 或实时请求数据；动态值通过插件 HTML 的 `data-*` 属性传递。
+- 固定 CSS 和 JavaScript 通过 manifest `assets` 声明，或直接放在插件目录的 `plugin.css` / `plugin.js`。资源函数无参数并返回源码，不包含 `<style>`、`<script>` 标签，也不能依赖当前用户、页面、CSRF 或实时请求数据；动态值通过插件 HTML 的 `data-*` 属性传递。也可以把单个静态文件写成 `['file' => '相对路径']`，由核心读取并纳入同一套合并、按需和缓存逻辑。
 - 插件 JavaScript 需要定位核心 Hook 的页面承载元素时，使用 `[data-slot~="hook.name"]`；同一元素可用空格声明多个 Hook 插槽。重复插槽先通过帖子 ID、`data-floor`、`data-plugin-id` 或插件自有根容器缩小范围，不依赖核心内部层级选择器。
-- 不直接修改自动生成的 `app/assets/plugins.css` 和 `app/assets/plugins.js`。启用、停用、卸载、市场安装、更新和后台同步插件时，系统会重建这些资源。只有少数页面才用到的重型资源可改为按需加载，见「插件资源按需加载」。
+- 不直接修改自动生成的 `app/assets/plugins.css` 和 `app/assets/plugins.js`。启用、停用、卸载、市场安装、更新和后台同步插件时，系统会重建这些资源；直接修改插件目录里的 `plugin.css` / `plugin.js` 也会按 mtime + 大小自动触发重建，不需要重新保存插件。只有少数页面才用到的重型资源可改为按需加载，见「插件资源按需加载」。
 - CSS 类名、ID、变量、`data-*` 属性、`@keyframes`、`@property` 和 `container-name` 必须使用插件 ID 前缀；JavaScript 函数、顶层变量、全局变量、自定义事件名、HTML `id` 和锚点也必须使用对应前缀。生成后的插件 JavaScript 分块由核心自动包进匿名 IIFE 并附带 try/catch（形如 `(function(){try{ ... }catch(_bbs1Err){console.error('[插件ID]',_bbs1Err)}})();`），插件代码因此运行在自身函数作用域内、异常不会外溢，顶层 `const`/`let` 与其他插件互不冲突，插件无需再自行包裹 IIFE；CSS 分块仅加 `/* 插件ID */` 注释分隔，不做包裹。即便如此，函数、顶层变量、全局变量、自定义事件仍需加前缀，导出到 `window` 的能力必须挂在 `window.<插件ID>` 上。Cookie、`localStorage`、`sessionStorage`、`BroadcastChannel` 的插件键名同样必须前缀化。选择器限制在插件自己的根容器内；不要覆盖 `body`、通用标签、核心通用类或其他插件类，也不能依赖其他插件的样式。
 - 颜色优先使用系统变量：背景和边框使用 `--bg`、`--panel`、`--line`、`--line-soft`；文字使用 `--text`、`--text-muted`、`--text-subtle`、`--text-disabled`；品牌和交互使用 `--brand`、`--brand-hover`、`--brand-soft`、`--focus-ring`、`--focus-halo`；状态使用 `--success`、`--danger`、`--warning`、`--info` 及对应 `*-soft`；反色、遮罩和阴影使用 `--inverse`、`--inverse-border`、`--inverse-text`、`--color-dark-rgb`（遮罩 RGB 分量源）、`--backdrop`、`--shadow-base`、`--shadow-medium`。
 - 界面字号统一使用 CSS 变量：`--font-size-xxs` 为 10px、`--font-size-xs` 为 11px、`--font-size-sm` 为 12px、`--font-size-md` 为 14px、`--font-size-lg` 为 16px、`--font-size-xl` 为 18px。`font-size` 与 `font` 中的字号禁止直接写数字；需要例外字号时先定义语义化变量，再使用该变量。
@@ -336,6 +336,35 @@ function hello_list_badge($html, array $ctx): string
 - 从默认模式改成按需模式（或反向）后，系统会在对应插件更新或下次后台同步时迁移资源位置：移入独立文件并删除合集里的旧分块，反向则写回公共合集并删除独立文件。混合模式逐类型迁移：只改 `css` 的类型时只移动 CSS 分块，JavaScript 保持在合集里，反之亦然。迁移不影响其他插件。
 
 **何时不要用按需加载**：几乎每页都需要的资源（导航、主题列表样式、全局脚本）留在公共合集更划算，否则每页都要多一次请求。只在少数路由出现的功能才适合按需。
+
+### 插件目录与静态文件
+
+后台「插件上传」同时接受单个 `plugin.php` 和插件 ZIP。ZIP 内可以放 `plugin.php`、`plugin.css`、`plugin.js`、图片、字体、WASM、PDF.js 资源等任意文件；根目录直接放 `plugin.php`，或整体套一层唯一的目录（例如以插件 ID 命名）都可以。上传 ZIP 会整包替换插件目录，旧的 `plugin.php` 会备份到 `app/data/plugin-backups/`。
+
+**约定优于配置**：插件目录里存在 `plugin.css` / `plugin.js` 时，manifest 不用写 `assets`，核心会自动把这两个文件当作该插件的 CSS / JavaScript，并继续走公共合集、按需加载、hash 缓存和自动重建。显式声明优先：某个类型已经写了函数名或 `['file' => ...]`，就不会被约定文件覆盖；只缺一个类型时，另一个类型仍会自动补上。
+
+```php
+'assets' => [
+    'css' => ['file' => 'plugin.css'],
+    'js' => ['file' => 'plugin.js'],
+],
+```
+
+`['file' => ...]` 只接受插件目录内的相对路径，拒绝绝对路径、包含 `..` 的路径和 NUL（反斜杠会归一化成 `/`）；读取时还会用 `realpath` 确认没有越出插件目录，并拒绝符号链接。单个文件上限 20MB，超过时该资源视为不存在。
+
+**较大的其他文件**用 `plugin_static_url()` 生成地址，由核心统一输出，不需要插件自己写下载路由：
+
+```php
+$url = plugin_static_url('folio', 'assets/pdfjs/pdf.min.mjs');
+```
+
+- 地址形如 `/index.php?a=plugin_static&id=folio&f=assets/pdfjs/pdf.min.mjs&v=<hash>`；开启伪静态时使用 `/plugin_static?id=...`。
+- 支持 `GET` / `HEAD` 和单段 `Range`（大视频、音频可拖动），返回正确的 `Content-Type`、`Content-Length`、`ETag`、`Accept-Ranges` 和 `X-Content-Type-Options: nosniff`。
+- 带正确 `v` 时返回一年 `immutable` 缓存，否则一小时；`If-None-Match` 命中时返回 `304`。
+- 只允许插件目录内的普通文件：拒绝 `..`、绝对路径、符号链接、点文件和 `.php` / `.phtml` / `.phar` / `.htaccess` / `.ini` / `.sh` / `.py` 等可执行或配置类扩展名，缺失文件返回 `404`。
+- 兼容老内核时用 `function_exists('plugin_static_url')` 判断；老内核没有这个函数，直接调用会被自动停用插件。
+
+**多文件插件的分享、下载与在线安装**：插件目录里除 `plugin.php` 之外还有文件时，后台「分享」和「下载」都会改为打包 ZIP，而不是只导出 `plugin.php`。ZIP 以插件 ID 为根目录，跳过点文件、`.git`、`__MACOSX` 等；单个包最多 4096 个文件、原始内容合计 20MB。市场接收端会把 ZIP 与对应版本的源码哈希一起保存，在线安装时整包下载并校验 `plugin.php` 与市场源码一致后原子替换插件目录；手动下载同样返回 ZIP。没有额外文件的插件保持原来的单文件行为。
 
 **资源加载约束（必须遵守）**：
 

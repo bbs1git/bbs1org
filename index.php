@@ -676,6 +676,10 @@ function plugin_asset_require(string $id, string $type = ''): array
     $handles = Plugin::plugin_asset_require($id, $type);
     return is_array($handles) ? $handles : [];
 }
+function plugin_static_url(string $id, string $path): string
+{
+    return Plugin::plugin_static_url($id, $path);
+}
 function plugin_entry_definitions(): array
 {
     return Plugin::plugin_entry_definitions();
@@ -3406,6 +3410,8 @@ function core_routes(): array
         'opcache_refresh' => [Admin::class, 'opcache_refresh_route'],
         'plugin_market_install' => [Plugin::class, 'plugin_market_install_page'],
         'plugin_market_share' => [Plugin::class, 'plugin_market_share_page'],
+        'plugin_market_share_resource' => [Plugin::class, 'plugin_market_share_resource_page'],
+        'plugin_static' => [Plugin::class, 'plugin_static_page'],
         'plugin_download' => [Plugin::class, 'plugin_download_page'],
     ];
 }
