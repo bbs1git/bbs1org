@@ -9,7 +9,6 @@ use ReflectionFunction;
 use Throwable;
 use WeakMap;
 use InvalidArgumentException;
-use ZipArchive;
 
 if (!defined('APP_ROOT')) exit;
 
@@ -20,10 +19,6 @@ const PLUGIN_MARKET_PAGE_SIZE = 40;
 const REMOTE_HTTP_DEFAULT_MAX_BYTES = 8388608;
 const PLUGIN_UPLOAD_FILE = 'plugin_upload.data';
 const PLUGIN_UPLOAD_MAX = 20971520;
-const PLUGIN_BUNDLE_MAX_BYTES = 20971520;
-const PLUGIN_BUNDLE_MAX_FILES = 4096;
-const PLUGIN_BUNDLE_MAX_EXTRACTED_BYTES = 209715200;
-const PLUGIN_SHARE_BUNDLE_TTL = 1800;
 
 final class Plugin
 {
@@ -486,14 +481,12 @@ final class Plugin
             $cached = self::plugin_market_cache_read(true, $market_view);
             if ($cached !== null) return $cached;
         }
-        $feed_url = append_url_query(self::plugin_market_url('plugin_market_feed'), ['mode' => $need_code ? 'install' : 'list', 'market_view' => $market_view === 'beta' ? 'beta' : null, 'sync_resources' => $need_code ? '1' : null]);
+        $feed_url = append_url_query(self::plugin_market_url('plugin_market_feed'), ['mode' => $need_code ? 'install' : 'list', 'market_view' => $market_view === 'beta' ? 'beta' : null]);
         if ($need_code) {
             if (!self::plugin_id_valid($plugin_id) || $topic_id < 1) return ['ok' => 0, 'message' => '插件市场参数无效', 'plugins' => []];
-            $feed_url = append_url_query($feed_url, ['id' => $plugin_id, 'topic_id' => $topic_id]);
+            $feed_url = append_url_query($feed_url, ['id' => $plugin_id, 'topic_id' => $topic_id, 'authorization_code' => trim($authorization_code) !== '' ? trim($authorization_code) : null]);
         }
-        $headers = ['Accept: application/json'];
-        if ($need_code && trim($authorization_code) !== '') $headers[] = 'X-Plugin-Authorization-Code: ' . trim($authorization_code);
-        $response = self::remote_http_request($feed_url, $need_code ? 15 : 5, $headers);
+        $response = self::remote_http_request($feed_url, $need_code ? 8 : 5, ['Accept: application/json']);
         if (!$response['ok']) {
             if (!$need_code) {
                 $stale = self::plugin_market_cache_read(false, $market_view);
@@ -531,17 +524,6 @@ final class Plugin
                 'sha256' => (string)($item['sha256'] ?? hash('sha256', $code)),
                 'url' => clean_site_base_url((string)($item['url'] ?? '')),
             ];
-            $resource_pack = is_array($item['resource_pack'] ?? null) ? $item['resource_pack'] : null;
-            if (is_array($resource_pack)) {
-                $pack_url = (string)($resource_pack['url'] ?? '');
-                if ($pack_url !== '' && preg_match('#^https?://#i', $pack_url) === 1) {
-                    $plugins[$id]['resource_pack'] = [
-                        'url' => $pack_url,
-                        'size' => max(0, (int)($resource_pack['size'] ?? 0)),
-                        'sha256' => strtolower(trim((string)($resource_pack['sha256'] ?? ''))),
-                    ];
-                }
-            }
             if ($need_code && $online_install) $plugins[$id]['code'] = $code;
         }
         $result = ['ok' => (int)($data['ok'] ?? 1), 'message' => (string)($data['message'] ?? ''), 'plugins' => $plugins];
@@ -672,7 +654,6 @@ final class Plugin
             err('插件安装失败');
         }
         if (function_exists('opcache_invalidate')) @opcache_invalidate($file, true);
-        self::plugin_market_install_bundle($id, $item, $authorization_code);
         $target_enabled = $auto_enable ? 1 : 0;
         self::plugin_update_row($id, ['enabled' => $target_enabled, 'status' => $target_enabled ? 'enabled' : 'disabled', 'disabled_reason' => ''], true);
         q("UPDATE app_cron_tasks SET enabled=? WHERE plugin_id=?", [$target_enabled, $id]);
@@ -690,489 +671,6 @@ final class Plugin
         self::plugin_set_enabled($id, true, true);
         self::plugin_assets_rebuild([$id]);
         save_settings_values(['plugin_sync_pending' => '0']);
-    }
-
-    private static function plugin_market_install_bundle(string $id, array $item, string $authorization_code): void
-    {
-        $pack = $item['resource_pack'] ?? null;
-        if (!is_array($pack) || (string)($pack['url'] ?? '') === '') return;
-        $url = (string)$pack['url'];
-        if (preg_match('#^https?://#i', $url) !== 1) err('插件资源包地址无效');
-        require_writable_dir(DATA_DIR, 'app/data 目录不可写');
-        $headers = [];
-        if (trim($authorization_code) !== '') $headers[] = 'X-Plugin-Authorization-Code: ' . trim($authorization_code);
-        $response = self::remote_http_request($url, 60, $headers, null, ['max_bytes' => PLUGIN_BUNDLE_MAX_BYTES, 'timeout' => 60]);
-        if (empty($response['ok'])) err('插件资源包下载失败' . ((string)($response['error'] ?? '') !== '' ? '：' . (string)$response['error'] : ''));
-        $body = (string)($response['body'] ?? '');
-        if ($body === '' || strlen($body) > PLUGIN_BUNDLE_MAX_BYTES) err('插件资源包为空或超过 20MB');
-        $pack_size = max(0, (int)($pack['size'] ?? 0));
-        if ($pack_size > 0 && strlen($body) !== $pack_size) err('插件资源包大小校验失败');
-        $sha = strtolower(trim((string)($pack['sha256'] ?? '')));
-        if ($sha !== '' && !hash_equals($sha, hash('sha256', $body))) err('插件资源包校验失败');
-        $zip = DATA_DIR . '/plugin-bundle-' . bin2hex(random_bytes(6)) . '.zip';
-        if (file_put_contents($zip, $body, LOCK_EX) === false) err('插件资源包保存失败');
-        try {
-            self::plugin_zip_extract($zip, self::plugin_directory_path($id), true, $id);
-        } catch (Throwable $e) {
-            @unlink($zip);
-            err('插件资源包安装失败：' . $e->getMessage());
-        }
-        @unlink($zip);
-    }
-
-    private static function plugin_zip_extract(string $zip_file, string $target, bool $skip_plugin_php = false, string $strip_root = ''): void
-    {
-        $archive = self::plugin_zip_open($zip_file);
-        try {
-            $count = count($archive['entries']);
-            if ($count < 1 || $count > PLUGIN_BUNDLE_MAX_FILES) throw new RuntimeException('ZIP 文件数量无效');
-            $target = rtrim(str_replace('\\', '/', $target), '/');
-            if (!is_dir($target) && !mkdir($target, 0755, true)) throw new RuntimeException('插件目录创建失败');
-            $strip_prefix = $strip_root !== '' ? $strip_root . '/' : '';
-            $total = 0;
-            foreach ($archive['entries'] as $entry) {
-                $name = (string)$entry['name'];
-                $relative = self::plugin_zip_relative_path($name);
-                if ($relative === '') continue;
-                if ($strip_root !== '' && $relative === $strip_root) continue;
-                if ($strip_prefix !== '' && str_starts_with($relative, $strip_prefix)) $relative = substr($relative, strlen($strip_prefix));
-                if ($relative === '' || self::plugin_zip_ignored($relative)) continue;
-                if ($skip_plugin_php && ($relative === 'plugin.php' || str_starts_with($relative, 'plugin.php/'))) continue;
-                if ($entry['link']) throw new RuntimeException('ZIP 内含符号链接');
-                if (str_ends_with($name, '/') || str_ends_with($name, '\\')) {
-                    if (!is_dir($target . '/' . $relative) && !mkdir($target . '/' . $relative, 0755, true)) throw new RuntimeException('插件目录创建失败');
-                    continue;
-                }
-                $size = max(0, (int)$entry['size']);
-                $total += $size;
-                if ($total > PLUGIN_BUNDLE_MAX_EXTRACTED_BYTES) throw new RuntimeException('ZIP 解压后体积过大');
-                $dest = $target . '/' . $relative;
-                $parent = dirname($dest);
-                if (!is_dir($parent) && !mkdir($parent, 0755, true)) throw new RuntimeException('插件目录创建失败');
-                $tmp_dest = $dest . '.tmp.' . bin2hex(random_bytes(4));
-                self::plugin_zip_copy_entry($archive, $entry, $tmp_dest);
-                if (!rename($tmp_dest, $dest)) {
-                    @unlink($tmp_dest);
-                    throw new RuntimeException('插件文件写入失败');
-                }
-                @chmod($dest, 0644);
-                if (str_ends_with(strtolower($dest), '.php') && function_exists('opcache_invalidate')) @opcache_invalidate($dest, true);
-            }
-        } finally {
-            self::plugin_zip_close($archive);
-        }
-    }
-
-    private static function plugin_zip_open(string $zip_file): array
-    {
-        if (class_exists('ZipArchive')) {
-            $zip = new ZipArchive();
-            if ($zip->open($zip_file) !== true) throw new RuntimeException('ZIP 文件格式无效');
-            $entries = [];
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-                $stat = $zip->statIndex($i);
-                if (!is_array($stat)) {
-                    $zip->close();
-                    throw new RuntimeException('ZIP 条目无效');
-                }
-                $link = false;
-                if (method_exists($zip, 'getExternalAttributesIndex')) {
-                    $opsys = 0;
-                    $attributes = 0;
-                    if ($zip->getExternalAttributesIndex($i, $opsys, $attributes)) $link = (($attributes >> 16) & 0170000) === 0120000;
-                }
-                $entries[] = [
-                    'name' => (string)($stat['name'] ?? ''),
-                    'size' => max(0, (int)($stat['size'] ?? 0)),
-                    'link' => $link,
-                    'crc' => '',
-                    'method' => 0,
-                    'csize' => 0,
-                    'offset' => 0,
-                ];
-            }
-            return ['native' => $zip, 'handle' => null, 'size' => 0, 'entries' => $entries];
-        }
-        $size = @filesize($zip_file);
-        $handle = @fopen($zip_file, 'rb');
-        if ($size === false || $size < 22 || !$handle) {
-            if ($handle) fclose($handle);
-            throw new RuntimeException('ZIP 文件格式无效');
-        }
-        try {
-            $scan = (int)min($size, 22 + 65535);
-            if (fseek($handle, $size - $scan) !== 0) throw new RuntimeException('ZIP 文件格式无效');
-            $tail = fread($handle, $scan);
-            if ($tail === false || strlen($tail) !== $scan) throw new RuntimeException('ZIP 文件格式无效');
-            $eocd = null;
-            $end = strlen($tail);
-            while ($end > 0) {
-                $pos = strrpos(substr($tail, 0, $end), "PK\x05\x06");
-                if ($pos === false) break;
-                $end = $pos;
-                if ($pos + 22 > strlen($tail)) continue;
-                $candidate = unpack('vdisk/vcddisk/vdiskcount/vcount/Vcdsize/Vcdoffset/vcomment', substr($tail, $pos + 4, 18));
-                if (!is_array($candidate) || (int)$candidate['comment'] !== strlen($tail) - $pos - 22) continue;
-                $eocd = $candidate;
-                break;
-            }
-            if ($eocd === null || (int)$eocd['count'] < 1) throw new RuntimeException('ZIP 文件格式无效');
-            if ((int)$eocd['disk'] !== 0 || (int)$eocd['cddisk'] !== 0) throw new RuntimeException('ZIP 文件格式无效');
-            if ((int)$eocd['count'] > PLUGIN_BUNDLE_MAX_FILES) throw new RuntimeException('ZIP 文件数量无效');
-            if ((int)$eocd['cdsize'] === 0xFFFFFFFF || (int)$eocd['cdoffset'] === 0xFFFFFFFF) throw new RuntimeException('ZIP 文件过大');
-            if ((int)$eocd['cdsize'] > 16777216) throw new RuntimeException('ZIP 文件数量过多');
-            if ((int)$eocd['cdoffset'] + (int)$eocd['cdsize'] > $size) throw new RuntimeException('ZIP 文件格式无效');
-            if (fseek($handle, (int)$eocd['cdoffset']) !== 0) throw new RuntimeException('ZIP 文件格式无效');
-            $cd = fread($handle, (int)$eocd['cdsize']);
-            if ($cd === false || strlen($cd) !== (int)$eocd['cdsize']) throw new RuntimeException('ZIP 文件格式无效');
-            $entries = [];
-            $length = strlen($cd);
-            $p = 0;
-            for ($i = 0; $i < (int)$eocd['count']; $i++) {
-                if ($p + 46 > $length || substr($cd, $p, 4) !== "PK\x01\x02") throw new RuntimeException('ZIP 文件格式无效');
-                $h = unpack('vmade/vneed/vflags/vmethod/vtime/vdate/Vcrc/Vcsize/Vusize/vnlen/vxlen/vclen/vdisk/vintattr/Vextattr/Voffset', substr($cd, $p + 4, 42));
-                if (!is_array($h)) throw new RuntimeException('ZIP 文件格式无效');
-                $nlen = (int)$h['nlen'];
-                if ($p + 46 + $nlen + (int)$h['xlen'] + (int)$h['clen'] > $length) throw new RuntimeException('ZIP 文件格式无效');
-                $name = substr($cd, $p + 46, $nlen);
-                if (strlen($name) !== $nlen) throw new RuntimeException('ZIP 文件格式无效');
-                $crc = strrev(substr($cd, $p + 16, 4));
-                $p += 46 + $nlen + (int)$h['xlen'] + (int)$h['clen'];
-                if (((int)$h['flags'] & 0x0001) !== 0) throw new RuntimeException('ZIP 文件已加密');
-                $method = (int)$h['method'];
-                if ($method !== 0 && $method !== 8) throw new RuntimeException('ZIP 压缩方式不支持');
-                if ((int)$h['csize'] === 0xFFFFFFFF || (int)$h['usize'] === 0xFFFFFFFF || (int)$h['offset'] === 0xFFFFFFFF) throw new RuntimeException('ZIP 文件过大');
-                $entries[] = [
-                    'name' => $name,
-                    'size' => max(0, (int)$h['usize']),
-                    'link' => ((((int)$h['extattr']) >> 16) & 0170000) === 0120000,
-                    'crc' => $crc,
-                    'method' => $method,
-                    'csize' => (int)$h['csize'],
-                    'offset' => (int)$h['offset'],
-                ];
-            }
-            return ['native' => null, 'handle' => $handle, 'size' => $size, 'entries' => $entries];
-        } catch (Throwable $e) {
-            fclose($handle);
-            throw $e instanceof RuntimeException ? $e : new RuntimeException('ZIP 文件格式无效');
-        }
-    }
-
-    private static function plugin_zip_copy_entry(array $archive, array $entry, string $dest): void
-    {
-        $size = max(0, (int)$entry['size']);
-        if ($size === 0) {
-            if (file_put_contents($dest, '') === false) throw new RuntimeException('ZIP 条目写入失败');
-            return;
-        }
-        if ($archive['native'] instanceof ZipArchive) {
-            $input = $archive['native']->getStream((string)$entry['name']);
-            if (!is_resource($input)) throw new RuntimeException('ZIP 条目读取失败');
-            $output = @fopen($dest, 'wb');
-            if (!$output) {
-                fclose($input);
-                throw new RuntimeException('插件文件写入失败');
-            }
-            $copied = stream_copy_to_stream($input, $output, $size + 1);
-            fclose($input);
-            fclose($output);
-            if ($copied !== $size) {
-                @unlink($dest);
-                throw new RuntimeException('ZIP 条目损坏');
-            }
-            return;
-        }
-        $handle = $archive['handle'];
-        if (!is_resource($handle)) throw new RuntimeException('ZIP 文件格式无效');
-        $offset = (int)$entry['offset'];
-        if ($offset < 0 || fseek($handle, $offset) !== 0) throw new RuntimeException('ZIP 文件格式无效');
-        $local = fread($handle, 30);
-        if ($local === false || strlen($local) !== 30 || substr($local, 0, 4) !== "PK\x03\x04") throw new RuntimeException('ZIP 文件格式无效');
-        $l = unpack('vneed/vflags/vmethod/vtime/vdate/Vcrc/Vcsize/Vusize/vnlen/vxlen', substr($local, 4, 26));
-        if (!is_array($l)) throw new RuntimeException('ZIP 文件格式无效');
-        $data_offset = $offset + 30 + (int)$l['nlen'] + (int)$l['xlen'];
-        $csize = max(0, (int)$entry['csize']);
-        if ($data_offset + $csize > (int)$archive['size']) throw new RuntimeException('ZIP 文件格式无效');
-        if (fseek($handle, $data_offset) !== 0) throw new RuntimeException('ZIP 文件格式无效');
-        $deflate = (int)$entry['method'] === 8;
-        $ctx = null;
-        if ($deflate) {
-            if (!function_exists('inflate_init') || !function_exists('inflate_add')) throw new RuntimeException('服务器未启用 zlib 扩展，无法解压 deflate 压缩的 ZIP；请启用 zlib，或改用仅存储的 ZIP');
-            $ctx = @inflate_init(ZLIB_ENCODING_RAW);
-            if ($ctx === false) throw new RuntimeException('ZIP 条目解压失败');
-        }
-        $output = @fopen($dest, 'wb');
-        if (!$output) throw new RuntimeException('插件文件写入失败');
-        $hash = hash_init('crc32b');
-        $remaining = $csize;
-        $written = 0;
-        try {
-            while ($remaining > 0) {
-                $chunk = fread($handle, min(8192, $remaining));
-                if ($chunk === false || $chunk === '') throw new RuntimeException('ZIP 条目损坏');
-                $remaining -= strlen($chunk);
-                $data = $deflate ? @inflate_add($ctx, $chunk, ZLIB_SYNC_FLUSH) : $chunk;
-                if ($data === false) throw new RuntimeException('ZIP 条目解压失败');
-                if ($data === '') continue;
-                $written += strlen($data);
-                if ($written > $size) throw new RuntimeException('ZIP 解压后体积异常');
-                hash_update($hash, $data);
-                if (fwrite($output, $data) !== strlen($data)) throw new RuntimeException('插件文件写入失败');
-            }
-            if ($deflate) {
-                $data = @inflate_add($ctx, '', ZLIB_FINISH);
-                if ($data === false) throw new RuntimeException('ZIP 条目解压失败');
-                if ($data !== '') {
-                    $written += strlen($data);
-                    if ($written > $size) throw new RuntimeException('ZIP 解压后体积异常');
-                    hash_update($hash, $data);
-                    if (fwrite($output, $data) !== strlen($data)) throw new RuntimeException('插件文件写入失败');
-                }
-            }
-            if ($written !== $size) throw new RuntimeException('ZIP 条目损坏');
-            if (!hash_equals((string)$entry['crc'], hash_final($hash, true))) throw new RuntimeException('ZIP 条目校验失败');
-        } catch (Throwable $e) {
-            fclose($output);
-            @unlink($dest);
-            throw $e instanceof RuntimeException ? $e : new RuntimeException('ZIP 条目解压失败');
-        }
-        fclose($output);
-    }
-
-    private static function plugin_zip_close(array $archive): void
-    {
-        if ($archive['native'] instanceof ZipArchive) {
-            @$archive['native']->close();
-            return;
-        }
-        if (is_resource($archive['handle'])) fclose($archive['handle']);
-    }
-
-    private static function plugin_zip_relative_path(string $name): string
-    {
-        $name = str_replace('\\', '/', $name);
-        $name = ltrim($name, '/');
-        if ($name === '' || strlen($name) > 1024 || str_contains($name, "\0")) throw new RuntimeException('ZIP 路径无效');
-        $parts = explode('/', $name);
-        $clean = [];
-        foreach ($parts as $part) {
-            if ($part === '' || $part === '.') continue;
-            if ($part === '..' || preg_match('/^[A-Za-z]:$/D', $part) === 1) throw new RuntimeException('ZIP 路径无效');
-            $clean[] = $part;
-        }
-        return implode('/', $clean);
-    }
-
-    private static function plugin_zip_ignored(string $relative): bool
-    {
-        return $relative === '.DS_Store' || str_ends_with($relative, '/.DS_Store') || $relative === '__MACOSX' || str_starts_with($relative, '__MACOSX/') || $relative === '.git' || str_starts_with($relative, '.git/') || preg_match('#(^|/)\._#', $relative) === 1;
-    }
-
-    private static function plugin_zip_plugin_root(string $dir): string
-    {
-        $dir = rtrim(str_replace('\\', '/', $dir), '/');
-        $entry = $dir . '/plugin.php';
-        if (is_file($entry) && !is_link($entry)) return $dir;
-        if (is_link($entry)) throw new RuntimeException('plugin.php 不能是符号链接');
-        $candidates = [];
-        foreach (scandir($dir) ?: [] as $item) {
-            if ($item === '.' || $item === '..' || $item === '__MACOSX' || $item === '.git') continue;
-            $path = $dir . '/' . $item;
-            if (!is_dir($path) || is_link($path)) continue;
-            $entry = $path . '/plugin.php';
-            if (is_link($entry)) throw new RuntimeException('plugin.php 不能是符号链接');
-            if (is_file($entry)) $candidates[] = $path;
-        }
-        if (count($candidates) !== 1) throw new RuntimeException('ZIP 根目录或唯一一级目录中必须包含 plugin.php');
-        return $candidates[0];
-    }
-
-    private static function plugin_directory_path(string $id): string
-    {
-        return rtrim(str_replace('\\', '/', PLUGIN_DIR), '/') . '/' . $id;
-    }
-
-    private static function plugin_directory_has_extra_files(string $id): bool
-    {
-        $dir = self::plugin_directory_path($id);
-        if (!is_dir($dir) || is_link($dir)) return false;
-        foreach (scandir($dir) ?: [] as $item) {
-            if ($item === '.' || $item === '..' || $item === 'plugin.php') continue;
-            return true;
-        }
-        return false;
-    }
-
-    private static function plugin_zip_create_from_directory(string $dir, string $zip_file, string $root = ''): void
-    {
-        $dir = rtrim(str_replace('\\', '/', $dir), '/');
-        $root = trim(str_replace('\\', '/', $root), '/');
-        if (!is_dir($dir) || is_link($dir)) throw new RuntimeException('插件目录不存在');
-        @unlink($zip_file);
-        $prefix = static function (string $relative) use ($root): string {
-            return $root === '' ? $relative : ($relative === '' ? $root : $root . '/' . $relative);
-        };
-        $files = [];
-        $dirs = [];
-        $count = 0;
-        $total = 0;
-        $add = static function (string $path, string $relative) use (&$add, &$files, &$dirs, &$count, &$total, $prefix): void {
-            if (is_link($path)) throw new RuntimeException('插件目录内含符号链接');
-            if (is_dir($path)) {
-                $entry = $prefix($relative);
-                if ($entry !== '') $dirs[] = $entry;
-                $items = scandir($path);
-                if ($items === false) throw new RuntimeException('插件目录读取失败');
-                foreach ($items as $item) {
-                    if ($item === '.' || $item === '..' || $item === '__MACOSX' || $item === '.DS_Store' || $item === '.git') continue;
-                    $add($path . '/' . $item, $relative === '' ? $item : $relative . '/' . $item);
-                }
-                return;
-            }
-            if (!is_file($path)) return;
-            $count++;
-            if ($count > PLUGIN_BUNDLE_MAX_FILES) throw new RuntimeException('插件文件数量过多');
-            $size = max(0, (int)filesize($path));
-            $total += $size;
-            if ($total > PLUGIN_BUNDLE_MAX_BYTES) throw new RuntimeException('插件目录超过 20MB');
-            $files[$path] = $prefix($relative);
-        };
-        $add($dir, '');
-        if (!class_exists('ZipArchive')) {
-            self::plugin_zip_write($zip_file, $files);
-            return;
-        }
-        $zip = new ZipArchive();
-        if ($zip->open($zip_file, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) throw new RuntimeException('插件压缩包创建失败');
-        try {
-            foreach ($dirs as $entry) $zip->addEmptyDir($entry);
-            foreach ($files as $path => $name) {
-                if (!$zip->addFile($path, $name)) throw new RuntimeException('插件文件写入压缩包失败');
-            }
-        } catch (Throwable $e) {
-            $zip->close();
-            @unlink($zip_file);
-            throw $e;
-        }
-        $zip->close();
-    }
-
-    private static function plugin_zip_write(string $zip_file, array $files): void
-    {
-        $handle = @fopen($zip_file, 'wb');
-        if (!$handle) throw new RuntimeException('插件压缩包创建失败');
-        $now = getdate();
-        $time = ((int)$now['hours'] << 11) | ((int)$now['minutes'] << 5) | intdiv((int)$now['seconds'], 2);
-        $date = ((max(1980, (int)$now['year']) - 1980) << 9) | ((int)$now['mon'] << 5) | (int)$now['mday'];
-        $deflate = function_exists('deflate_init') && function_exists('deflate_add');
-        $entries = [];
-        $offset = 0;
-        $input = null;
-        try {
-            foreach ($files as $source => $name) {
-                $name = ltrim(str_replace('\\', '/', (string)$name), '/');
-                if ($name === '' || strlen($name) > 65535) continue;
-                $input = @fopen($source, 'rb');
-                if (!$input) throw new RuntimeException('插件文件读取失败');
-                $method = $deflate ? 8 : 0;
-                $flags = 0x0008 | 0x0800;
-                $local_offset = $offset;
-                $header = "PK\x03\x04" . pack('vvvvvVVVvv', 20, $flags, $method, $time, $date, 0, 0, 0, strlen($name), 0) . $name;
-                if (fwrite($handle, $header) !== strlen($header)) throw new RuntimeException('插件压缩包创建失败');
-                $offset += strlen($header);
-                $hash = hash_init('crc32b');
-                $ctx = $deflate ? @deflate_init(ZLIB_ENCODING_RAW, ['level' => 6]) : null;
-                if ($deflate && $ctx === false) throw new RuntimeException('插件压缩包创建失败');
-                $csize = 0;
-                $usize = 0;
-                while (!feof($input)) {
-                    $chunk = fread($input, 65536);
-                    if ($chunk === false) throw new RuntimeException('插件文件读取失败');
-                    if ($chunk === '') break;
-                    $usize += strlen($chunk);
-                    hash_update($hash, $chunk);
-                    $data = $ctx ? @deflate_add($ctx, $chunk, ZLIB_NO_FLUSH) : $chunk;
-                    if ($data === false) throw new RuntimeException('插件压缩包创建失败');
-                    if ($data === '') continue;
-                    if (fwrite($handle, $data) !== strlen($data)) throw new RuntimeException('插件压缩包创建失败');
-                    $csize += strlen($data);
-                    $offset += strlen($data);
-                }
-                fclose($input);
-                $input = null;
-                if ($ctx) {
-                    $data = @deflate_add($ctx, '', ZLIB_FINISH);
-                    if ($data === false) throw new RuntimeException('插件压缩包创建失败');
-                    if ($data !== '') {
-                        if (fwrite($handle, $data) !== strlen($data)) throw new RuntimeException('插件压缩包创建失败');
-                        $csize += strlen($data);
-                        $offset += strlen($data);
-                    }
-                }
-                $crc = strrev(hash_final($hash, true));
-                $descriptor = pack('V', 0x08074b50) . $crc . pack('VV', $csize, $usize);
-                if (fwrite($handle, $descriptor) !== strlen($descriptor)) throw new RuntimeException('插件压缩包创建失败');
-                $offset += strlen($descriptor);
-                $entries[] = [$name, $flags, $method, $crc, $csize, $usize, $local_offset];
-            }
-            $cd_offset = $offset;
-            foreach ($entries as [$name, $flags, $method, $crc, $csize, $usize, $local_offset]) {
-                $central = "PK\x01\x02" . pack('vvvvvv', 0x0314, 20, $flags, $method, $time, $date) . $crc . pack('VVvvvvv', $csize, $usize, strlen($name), 0, 0, 0, 0) . pack('vv', 0, 0100644) . pack('V', $local_offset) . $name;
-                if (fwrite($handle, $central) !== strlen($central)) throw new RuntimeException('插件压缩包创建失败');
-                $offset += strlen($central);
-            }
-            $eocd = "PK\x05\x06" . pack('vvvvVVv', 0, 0, count($entries), count($entries), $offset - $cd_offset, $cd_offset, 0);
-            if (fwrite($handle, $eocd) !== strlen($eocd)) throw new RuntimeException('插件压缩包创建失败');
-            if (!fflush($handle)) throw new RuntimeException('插件压缩包创建失败');
-            fclose($handle);
-        } catch (Throwable $e) {
-            if (is_resource($input)) fclose($input);
-            fclose($handle);
-            @unlink($zip_file);
-            throw $e instanceof RuntimeException ? $e : new RuntimeException('插件压缩包创建失败');
-        }
-    }
-
-    private static function plugin_replace_directory(string $id, string $source): void
-    {
-        $source = rtrim(str_replace('\\', '/', $source), '/');
-        $dir = self::plugin_directory_path($id);
-        if (!is_dir($source) || is_link($source) || !is_file($source . '/plugin.php')) throw new RuntimeException('插件目录不完整');
-        if (is_link($dir) || (file_exists($dir) && !is_dir($dir))) throw new RuntimeException('插件目录无效');
-        $backup = '';
-        if (is_dir($dir)) {
-            $backup_dir = DATA_DIR . '/plugin-backups';
-            if (!is_dir($backup_dir) && !mkdir($backup_dir, 0755, true)) throw new RuntimeException('插件备份目录创建失败');
-            $backup = $backup_dir . '/' . $id . '-' . date('YmdHis') . '-' . bin2hex(random_bytes(4)) . '-dir';
-            if (!rename($dir, $backup)) throw new RuntimeException('原插件目录备份失败');
-        } else {
-            require_writable_dir(PLUGIN_DIR, 'app/plugins 目录不可写');
-        }
-        if (!rename($source, $dir)) {
-            if ($backup !== '') @rename($backup, $dir);
-            throw new RuntimeException('插件目录写入失败');
-        }
-        @chmod($dir . '/plugin.php', 0644);
-        if (function_exists('opcache_invalidate')) @opcache_invalidate($dir . '/plugin.php', true);
-        if ($backup !== '') {
-            try {
-                self::plugin_backup_php_files($id, $backup);
-            } catch (Throwable) {
-            }
-            try {
-                self::plugin_remove_directory($backup);
-            } catch (Throwable) {
-            }
-        }
-    }
-
-    private static function plugin_share_bundle_cleanup(string $dir): void
-    {
-        foreach (glob($dir . '/*.zip') ?: [] as $file) {
-            $mtime = @filemtime($file);
-            if (is_file($file) && $mtime !== false && $mtime < now() - PLUGIN_SHARE_BUNDLE_TTL) @unlink($file);
-        }
     }
 
     public static function plugin_market_install_page(): void
@@ -1239,58 +737,12 @@ final class Plugin
         if (!is_string($code) || trim($code) === '') err('插件文件不存在或为空');
         if (preg_match('/^\s*```\s*[\w-]*\s*$/m', $code)) err('插件代码包含独立的 Markdown 代码块标记，无法安全分享');
         $body = "```php\n" . rtrim($code) . "\n```";
-        $resource_bundle = '';
-        if (self::plugin_directory_has_extra_files($id)) {
-            $bundle_dir = DATA_DIR . '/plugin-share-bundles';
-            if (!is_dir($bundle_dir) && !mkdir($bundle_dir, 0755, true)) err('分享压缩包目录创建失败');
-            self::plugin_share_bundle_cleanup($bundle_dir);
-            $token = bin2hex(random_bytes(24));
-            $bundle_file = $bundle_dir . '/' . $token . '.zip';
-            try {
-                self::plugin_zip_create_from_directory(self::plugin_directory_path($id), $bundle_file, $id);
-            } catch (Throwable $e) {
-                @unlink($bundle_file);
-                err('插件压缩包创建失败：' . $e->getMessage());
-            }
-            $resource_bundle = absolute_url(route_url('plugin_market_share_resource', ['token' => $token]));
-        }
         $name = trim((string)($target['name'] ?? '')) ?: $id;
-        $bundle_field = $resource_bundle !== '' ? '<input type="hidden" name="resource_bundle" value="' . h($resource_bundle) . '">' : '';
-        $share_form = '<form class="post-action-form" method="post" action="' . h(self::plugin_market_url('plugin_share_receive')) . '" data-no-ajax="1" data-plugin-share-auto="1">' . $bundle_field . '<input type="hidden" name="title" value="' . h('[' . $id . ']' . $name) . '"><textarea name="body" hidden>' . h($body) . '</textarea><button type="submit" class="plugin-enable">立即继续</button></form>';
+        $share_form = '<form class="post-action-form" method="post" action="' . h(self::plugin_market_url('plugin_share_receive')) . '" data-no-ajax="1" data-plugin-share-auto="1"><input type="hidden" name="title" value="' . h('[' . $id . ']' . $name) . '"><textarea name="body" hidden>' . h($body) . '</textarea><button type="submit" class="plugin-enable">立即继续</button></form>';
         $author = trim((string)($target['author'] ?? ''));
-        $head = '<div class="admin-plugin-summary"><strong>正在前往插件市场</strong><span>' . ($resource_bundle !== '' ? '插件代码和文件压缩包已准备好，请在官方站点确认后发布。' : '插件代码已准备好，请在官方站点确认后发布。') . '</span></div>';
+        $head = '<div class="admin-plugin-summary"><strong>正在前往插件市场</strong><span>插件代码已准备好，请在官方站点确认后发布。</span></div>';
         $row = '<li class="admin-list-item admin-object-row plugin-item"><div class="admin-row-main"><div class="plugin-title-line"><strong class="admin-content-title">' . h($name) . '</strong></div><div class="admin-inline-ops plugin-ops">' . $share_form . '</div><div class="plugin-row-detail"><div class="admin-row-meta"><span class="plugin-id">ID ' . h($id) . '</span><span>分享</span>' . ((string)($target['version'] ?? '') !== '' ? '<span>版本 ' . h((string)$target['version']) . '</span>' : '') . ($author !== '' ? '<span>插件作者 ' . h($author) . '</span>' : '') . '</div>' . self::plugin_desc_html((string)($target['description'] ?? '')) . '<div class="plugin-file">' . h($file) . '</div></div></div></li>';
         page('分享插件', shell_html('<div class="admin-list-panel plugin-list-panel">' . admin_list_head($head, '') . '<ul class="admin-manage-list plugin-list">' . $row . '</ul></div>', sidebar_stack_html([sidebar_user_card_html()])));
-    }
-
-    public static function plugin_market_share_resource_page(): void
-    {
-        header('Access-Control-Allow-Origin: *');
-        header('Access-Control-Allow-Methods: GET, OPTIONS');
-        header('Access-Control-Allow-Headers: *');
-        header('Access-Control-Expose-Headers: Content-Length');
-        header('Access-Control-Allow-Private-Network: true');
-        header('Cache-Control: no-store');
-        if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'OPTIONS') {
-            http_response_code(204);
-            exit;
-        }
-        $token = (string)($_GET['token'] ?? '');
-        if (preg_match('/^[a-f0-9]{48}$/D', $token) !== 1) err('分享压缩包不存在', 404);
-        self::plugin_share_bundle_cleanup(DATA_DIR . '/plugin-share-bundles');
-        $file = DATA_DIR . '/plugin-share-bundles/' . $token . '.zip';
-        $mtime = @filemtime($file);
-        if (is_link($file) || !is_file($file) || !is_readable($file) || $mtime === false || $mtime < now() - PLUGIN_SHARE_BUNDLE_TTL) {
-            if (is_file($file)) @unlink($file);
-            err('分享压缩包已过期或不存在', 404);
-        }
-        $size = (int)filesize($file);
-        header('Content-Type: application/zip');
-        header('Content-Length: ' . $size);
-        header('Content-Disposition: attachment; filename="plugin.zip"');
-        header('X-Content-Type-Options: nosniff');
-        readfile($file);
-        exit;
     }
 
     public static function plugin_download_page(): void
@@ -1307,24 +759,6 @@ final class Plugin
         if (!is_string($code) || $code === '') err('插件文件不存在或为空');
         $version = trim((string)preg_replace('/[^A-Za-z0-9._-]+/', '_', (string)($plugin['version'] ?? '')), '._-');
         if ($version === '') $version = 'unknown';
-        if (self::plugin_directory_has_extra_files($id)) {
-            require_writable_dir(DATA_DIR, 'app/data 目录不可写');
-            $zip_file = DATA_DIR . '/plugin-download-' . bin2hex(random_bytes(6)) . '.zip';
-            try {
-                self::plugin_zip_create_from_directory(self::plugin_directory_path($id), $zip_file, $id);
-            } catch (Throwable $e) {
-                @unlink($zip_file);
-                err('插件压缩包创建失败：' . $e->getMessage());
-            }
-            $size = (int)filesize($zip_file);
-            header('Content-Type: application/zip');
-            header('Content-Length: ' . $size);
-            header('Content-Disposition: attachment; filename="' . $id . '_' . $version . '.zip"');
-            header('X-Content-Type-Options: nosniff');
-            readfile($zip_file);
-            @unlink($zip_file);
-            exit;
-        }
         $filename = $id . '_' . $version . '.php1';
         header('Content-Type: application/octet-stream');
         header('Content-Length: ' . strlen($code));
@@ -1517,7 +951,7 @@ final class Plugin
     }
     public static function admin_plugin_upload_form(): string
     {
-        $form = '<form class="plugin-upload-form" method="post" action="' . h(admin_url(['tab' => 'plugins'])) . '" enctype="multipart/form-data">' . form_token() . hidden_inputs(['plugin_action' => 'upload']) . '<input type="file" name="plugin_file" accept=".php,.php1,.zip,application/zip" data-plugin-upload-file required><div class="plugin-upload-note">请选择 plugin.php 或 plugin.zip 上传。⚠️ 同名插件将覆盖安装。</div><div class="confirm-actions"><button type="button" class="btn alt" data-modal-close>取消</button><button type="submit" class="plugin-enable" data-loading-text="上传中">上传</button></div></form>';
+        $form = '<form class="plugin-upload-form" method="post" action="' . h(admin_url(['tab' => 'plugins'])) . '" enctype="multipart/form-data">' . form_token() . hidden_inputs(['plugin_action' => 'upload']) . '<input type="file" name="plugin_file" data-plugin-upload-file required><div class="plugin-upload-note">请选择插件脚本文件上传。⚠️ 同名插件将覆盖安装。</div><div class="confirm-actions"><button type="button" class="btn alt" data-modal-close>取消</button><button type="submit" class="plugin-enable" data-loading-text="上传中">上传</button></div></form>';
         return '<button type="button" class="plugin-head-button" data-plugin-upload-open>插件上传</button><template data-plugin-upload-template>' . $form . '</template>';
     }
     public static function admin_plugin_uninstall_form(string $id, array $extra = []): string
@@ -2515,16 +1949,36 @@ final class Plugin
         require_writable_dir(DATA_DIR, 'app/data 目录不可写');
         $upload_file = DATA_DIR . '/' . PLUGIN_UPLOAD_FILE;
         if (!move_uploaded_file($tmp, $upload_file)) err('插件上传失败');
-        register_shutdown_function(static function () use ($upload_file): void {
-            @unlink($upload_file);
-        });
-        if (str_ends_with(strtolower((string)($file['name'] ?? '')), '.zip')) return self::plugin_upload_zip($upload_file);
         $code = file_get_contents($upload_file);
         if (!is_string($code)) {
             @unlink($upload_file);
             err('插件文件读取失败');
         }
-        $id = self::plugin_source_validate($code);
+        try {
+            token_get_all($code, TOKEN_PARSE);
+        } catch (Throwable) {
+            @unlink($upload_file);
+            err('插件 PHP 语法无效');
+        }
+        if (!str_starts_with(ltrim($code), '<?php') || preg_match('/!\s*defined\s*\(\s*[\'\"]APP_ROOT[\'\"]\s*\)/', $code) !== 1) {
+            @unlink($upload_file);
+            err('不是标准的插件脚本');
+        }
+        preg_match_all('/\breturn\s*\[\s*([\'\"])id\1\s*=>\s*([\'\"])([a-z0-9][a-z0-9_-]{0,63})\2/s', $code, $matches, PREG_OFFSET_CAPTURE);
+        $match_index = count($matches[0] ?? []) - 1;
+        $id = $match_index >= 0 ? (string)$matches[3][$match_index][0] : '';
+        $manifest_offset = $match_index >= 0 ? (int)$matches[0][$match_index][1] : -1;
+        $manifest = $manifest_offset >= 0 ? substr($code, $manifest_offset) : '';
+        foreach (['name', 'version', 'description', 'author'] as $key) {
+            if ($manifest === '' || preg_match('/[\'\"]' . preg_quote($key, '/') . '[\'\"]\s*=>/', $manifest) !== 1) {
+                @unlink($upload_file);
+                err('插件 manifest 不完整');
+            }
+        }
+        if (!self::plugin_id_valid($id) || $id === 'plugin_market') {
+            @unlink($upload_file);
+            err('插件 ID 无效');
+        }
         $dir = rtrim(str_replace('\\', '/', PLUGIN_DIR), '/') . '/' . $id;
         if (is_link($dir) || (file_exists($dir) && !is_dir($dir))) {
             @unlink($upload_file);
@@ -2558,54 +2012,6 @@ final class Plugin
         @chmod($target, 0644);
         if (function_exists('opcache_invalidate')) @opcache_invalidate($target, true);
         @unlink($upload_file);
-        return self::plugin_upload_commit($id);
-    }
-
-    private static function plugin_upload_zip(string $upload_file): array
-    {
-        $temp = DATA_DIR . '/plugin-upload-' . bin2hex(random_bytes(6));
-        if (!mkdir($temp, 0755, true)) err('插件解压目录创建失败');
-        register_shutdown_function(static function () use ($temp): void {
-            try {
-                self::plugin_remove_directory($temp);
-            } catch (Throwable) {
-            }
-        });
-        try {
-            self::plugin_zip_extract($upload_file, $temp);
-            $root = self::plugin_zip_plugin_root($temp);
-            $code = file_get_contents($root . '/plugin.php');
-            if (!is_string($code) || trim($code) === '') throw new RuntimeException('插件文件不存在或为空');
-            $id = self::plugin_source_validate($code);
-            self::plugin_replace_directory($id, $root);
-        } catch (Throwable $e) {
-            err('插件压缩包无效：' . $e->getMessage());
-        }
-        return self::plugin_upload_commit($id);
-    }
-
-    private static function plugin_source_validate(string $code): string
-    {
-        try {
-            token_get_all($code, TOKEN_PARSE);
-        } catch (Throwable) {
-            err('插件 PHP 语法无效');
-        }
-        if (!str_starts_with(ltrim($code), '<?php') || preg_match('/!\s*defined\s*\(\s*[\'\"]APP_ROOT[\'\"]\s*\)/', $code) !== 1) err('不是标准的插件脚本');
-        preg_match_all('/\breturn\s*\[\s*([\'\"])id\1\s*=>\s*([\'\"])([a-z0-9][a-z0-9_-]{0,63})\2/s', $code, $matches, PREG_OFFSET_CAPTURE);
-        $match_index = count($matches[0] ?? []) - 1;
-        $id = $match_index >= 0 ? (string)$matches[3][$match_index][0] : '';
-        $manifest_offset = $match_index >= 0 ? (int)$matches[0][$match_index][1] : -1;
-        $manifest = $manifest_offset >= 0 ? substr($code, $manifest_offset) : '';
-        foreach (['name', 'version', 'description', 'author'] as $key) {
-            if ($manifest === '' || preg_match('/[\'\"]' . preg_quote($key, '/') . '[\'\"]\s*=>/', $manifest) !== 1) err('插件 manifest 不完整');
-        }
-        if (!self::plugin_id_valid($id) || $id === 'plugin_market') err('插件 ID 无效');
-        return $id;
-    }
-
-    private static function plugin_upload_commit(string $id): array
-    {
         q("UPDATE app_plugins SET enabled=0,status='disabled',disabled_reason='' WHERE id=?", [$id]);
         q("UPDATE app_cron_tasks SET enabled=0 WHERE plugin_id=?", [$id]);
         save_settings_values(['plugin_sync_pending' => self::plugin_sync_pending_mark($id), 'plugin_force_sync' => self::plugin_force_sync_mark($id)]);

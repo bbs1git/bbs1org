@@ -127,7 +127,7 @@ final class Http
                 $current_host = strtolower((string)(parse_url($current_url, PHP_URL_HOST) ?: ''));
                 $next_host = strtolower((string)(parse_url($next_url, PHP_URL_HOST) ?: ''));
                 if ($current_host !== $next_host) {
-                    $current_headers = self::remove_header($current_headers, ['authorization', 'cookie', 'proxy-authorization', 'x-plugin-authorization-code']);
+                    $current_headers = self::remove_header($current_headers, ['authorization', 'cookie', 'proxy-authorization']);
                 }
                 $status = (int)$response['status'];
                 if ($status === 303 || (($status === 301 || $status === 302) && $current_method === 'POST')) {

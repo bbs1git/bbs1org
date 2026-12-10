@@ -24,7 +24,6 @@
 | MySQL | 8.0 及以上 | 通过 `pdo_mysql` 使用 |
 | PostgreSQL | 13 及以上 | 通过 `pdo_pgsql` 使用 |
 | Web 服务 | Nginx 或 Apache | Apache 需启用 PHP-FPM/模块及 URL 重写 |
-| ZIP | 可选 | 处理多文件插件 `plugin.zip` 时优先使用；未启用则用纯 PHP 读写，deflate 条目需要 `zlib` |
 
 使用 Docker 部署还需要 Docker Engine 24 及以上、Docker Compose v2 和 `unzip`。Docker Compose 当前配置使用 PHP `8.5-fpm`、MySQL `8.4`、PostgreSQL `18` 和 Nginx Alpine 镜像；源码运行时仍以 PHP `8.1+` 为最低要求。
 

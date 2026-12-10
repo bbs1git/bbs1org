@@ -3406,7 +3406,6 @@ function core_routes(): array
         'opcache_refresh' => [Admin::class, 'opcache_refresh_route'],
         'plugin_market_install' => [Plugin::class, 'plugin_market_install_page'],
         'plugin_market_share' => [Plugin::class, 'plugin_market_share_page'],
-        'plugin_market_share_resource' => [Plugin::class, 'plugin_market_share_resource_page'],
         'plugin_download' => [Plugin::class, 'plugin_download_page'],
     ];
 }
