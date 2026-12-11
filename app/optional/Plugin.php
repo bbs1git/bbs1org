@@ -1090,7 +1090,6 @@ final class Plugin
             'max_bytes' => PLUGIN_BUNDLE_MAX_BYTES,
             'connect_timeout' => 10,
             'max_redirects' => 2,
-            'ssrf_guard' => true,
         ]);
         if (empty($response['ok'])) err('插件资源包下载失败' . ((string)($response['error'] ?? '') !== '' ? '：' . (string)$response['error'] : ''));
         $body = (string)($response['body'] ?? '');
@@ -1191,6 +1190,7 @@ final class Plugin
         if (preg_match('/^\s*```\s*[\w-]*\s*$/m', $code)) err('插件代码包含独立的 Markdown 代码块标记，无法安全分享');
         $body = "```php\n" . rtrim($code) . "\n```";
         $resource_bundle = '';
+        $bundle_fetch_url = '';
         if (self::plugin_is_multifile($id)) {
             $bundle_dir = DATA_DIR . '/plugin-share-bundles';
             require_writable_dir($bundle_dir, '分享压缩包目录不可写');
@@ -1203,11 +1203,12 @@ final class Plugin
                 @unlink($bundle_file);
                 err('插件压缩包创建失败：' . $e->getMessage());
             }
-            $resource_bundle = absolute_url(route_url('plugin_market_share_resource', ['token' => $token]));
+            $bundle_fetch_url = route_url('plugin_market_share_resource', ['token' => $token]);
+            $resource_bundle = absolute_url($bundle_fetch_url);
         }
         $name = trim((string)($target['name'] ?? '')) ?: $id;
         $bundle_field = $resource_bundle !== '' ? '<input type="hidden" name="resource_bundle" value="' . h($resource_bundle) . '">' : '';
-        $share_form = '<form class="post-action-form" method="post" action="' . h(self::plugin_market_url('plugin_share_receive')) . '" data-no-ajax="1" data-plugin-share-auto="1">' . $bundle_field . '<input type="hidden" name="title" value="' . h('[' . $id . ']' . $name) . '"><textarea name="body" hidden>' . h($body) . '</textarea><button type="submit" class="plugin-enable">立即继续</button></form>';
+        $share_form = '<form class="post-action-form" method="post" action="' . h(self::plugin_market_url('plugin_share_receive')) . '" data-no-ajax="1" data-plugin-share-auto="1"' . ($bundle_fetch_url !== '' ? ' data-plugin-share-bundle="' . h($bundle_fetch_url) . '"' : '') . '>' . $bundle_field . '<input type="hidden" name="title" value="' . h('[' . $id . ']' . $name) . '"><textarea name="body" hidden>' . h($body) . '</textarea><button type="submit" class="plugin-enable">立即继续</button></form>';
         $author = trim((string)($target['author'] ?? ''));
         $head = '<div class="admin-plugin-summary"><strong>正在前往插件市场</strong><span>' . ($resource_bundle !== '' ? '插件代码和文件压缩包已准备好，请在官方站点确认后发布。' : '插件代码已准备好，请在官方站点确认后发布。') . '</span></div>';
         $row = '<li class="admin-list-item admin-object-row plugin-item"><div class="admin-row-main"><div class="plugin-title-line"><strong class="admin-content-title">' . h($name) . '</strong></div><div class="admin-inline-ops plugin-ops">' . $share_form . '</div><div class="plugin-row-detail"><div class="admin-row-meta"><span class="plugin-id">ID ' . h($id) . '</span><span>分享</span>' . ((string)($target['version'] ?? '') !== '' ? '<span>版本 ' . h((string)$target['version']) . '</span>' : '') . ($author !== '' ? '<span>插件作者 ' . h($author) . '</span>' : '') . '</div>' . self::plugin_desc_html((string)($target['description'] ?? '')) . '<div class="plugin-file">' . h($file) . '</div></div></div></li>';

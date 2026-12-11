@@ -52,8 +52,8 @@ rg -n "data-slot=" index.php app/optional
 8. **N+1**：查询数随页内行数线性增长就是违规。列表、回帖、逐行 Hook 内禁止逐条查库；先收集 ID，分块 `IN (...)` 批量取，再内存映射。详情页整页只触发一次的查询不算违规。
 9. **跨库**：`db_driver()` 有 `sqlite`、`mysql`、`pgsql` 三值；只写 `mysql ? A : B` 不合格。所有分支用 `match (db_driver())` 显式列全，优先用 `app_db_types()`、`app_db_upsert()`、`app_db_last_insert_id()`、`app_db_greatest()`，不要自己写方言。
 10. **输出与权限**：所有外部/用户数据输出前 `h()`；URL 用 `route_url()` / `admin_url()` / `base_url()`。发帖、回帖、管理、用户数据路由必须显式 `need_login()` / `need_admin()` / `need_manage()` 或对应 `can_manage_*()`。改状态只接受 POST，调用 `require_post()`，表单带 `form_token()`。
-11. **安全**：文件名和路径走白名单，拒绝 `..`、绝对路径、符号链接、可执行扩展名。上传/远程文件限制协议、主机、类型、大小，拒绝内网地址、凭据 URL 和脚本。Cookie、Token、密码、密钥不得进入页面、日志、错误信息、队列键或公开文件。
-12. **外部服务**：HTTP 只用 `http_request()` / `http_get()` / `http_post()` / `http_json()`；邮件只用 `mail_send()`；AI 只用 `ai_chat()` / `ai_chat_text()`。不要自己写 cURL、`file_get_contents()`、SMTP 或 API Key 配置。统一服务已带超时、大小上限、重定向限制、SSRF 校验和日志。
+11. **安全**：文件名和路径走白名单，拒绝 `..`、绝对路径、符号链接、可执行扩展名。上传/远程文件限制协议、主机、类型、大小，拒绝凭据 URL 和脚本。Cookie、Token、密码、密钥不得进入页面、日志、错误信息、队列键或公开文件。
+12. **外部服务**：HTTP 只用 `http_request()` / `http_get()` / `http_post()` / `http_json()`；邮件只用 `mail_send()`；AI 只用 `ai_chat()` / `ai_chat_text()`。不要自己写 cURL、`file_get_contents()`、SMTP 或 API Key 配置。统一服务已带超时、大小上限、重定向限制和日志。
 13. **资源**：默认多文件，固定 CSS/JS 放插件目录的 `plugin.css` / `plugin.js`，核心自动登记，manifest 不需要 `assets`；需要动态生成或特殊路径时才用 `assets` 回调或 `['file' => ...]`。资源函数无参数、返回源码、不依赖当前用户/页面/CSRF；动态值通过 `data-*` 传。只在少数页面用的重型资源声明 `assets_mode => 'ondemand'`，并在真正产出该页 HTML 的函数里 `plugin_asset_require()`。
 14. **前端**：不要改 `app/assets/plugins.css` / `plugins.js`。插件 JS 由核心自动包 IIFE，异常不外溢；仍需给函数、顶层变量、全局导出、事件、存储键加前缀。导出到 `window.<id>`，不要覆盖 `window.bbs1`。选择器限定在自有根容器，不覆盖 `body`、通用标签、核心类或其他插件类。
 15. **定时任务**：manifest `cron` 注册，任务名插件内唯一，`callback` 是已定义函数名。回调必须幂等，用互斥锁、唯一来源键和可重试队列；多请求任务用唯一 `queue_key`。租约 30 分钟，预计超过 5 分钟的任务要在循环里调用 `\app\optional\Cron::cron_lease_touch()`。
@@ -344,8 +344,8 @@ $js = \app\optional\Plugin::plugin_assets_html('js');
 ## 8. 安全、外部服务与定时任务
 
 - 输出 `h()`；URL 先由核心函数生成再转义。POST 改状态，表单带 `form_token()`；后台入口 `need_admin()`。
-- 路径白名单，上传限类型/大小，拒绝内网地址、凭据 URL、脚本扩展名。插件自有文件/锁/日志/临时文件都带 ID 前缀。
-- HTTP 统一 `http_*`，默认总超时 8 秒、响应 8MB、SSRF 开启、重定向 3 次；不要为“更稳”无限重试。鉴权信息只放 headers/cookies/cookie_jar，不拼 URL，不进日志。完整选项读 `app/optional/Http.php`。
+- 路径白名单，上传限类型/大小，拒绝凭据 URL、脚本扩展名。插件自有文件/锁/日志/临时文件都带 ID 前缀。
+- HTTP 统一 `http_*`，默认总超时 8 秒、响应 8MB、重定向 3 次；不要为“更稳”无限重试。鉴权信息只放 headers/cookies/cookie_jar，不拼 URL，不进日志。完整选项读 `app/optional/Http.php`。
 - AI 统一 `ai_chat()` / `ai_chat_text()`，先 `ai_ready()`；邮件统一 `mail_send()`，先 `mail_ready()`。插件不自建 API Key、SMTP、日志和重试；参数与返回值读 `app/optional/Ai.php` / `Mail.php`。
 - 外部采集、批量邮件、耗时任务放 `cron` 或队列，不在页面请求里同步跑。任务关闭时不要先请求远端再丢弃结果。
 - 定时任务必须幂等：互斥锁、唯一来源键、可重试队列；失败达上限默认暂停 30 分钟，到期清零恢复。租约 30 分钟，长任务周期续租。

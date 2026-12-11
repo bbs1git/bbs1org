@@ -27,7 +27,6 @@ final class Http
         $max_bytes = max(0, (int)($options['max_bytes'] ?? self::DEFAULT_MAX_BYTES));
         $max_redirects = max(0, min(10, (int)($options['max_redirects'] ?? self::DEFAULT_MAX_REDIRECTS)));
         $follow = !array_key_exists('follow_redirects', $options) || (bool)$options['follow_redirects'];
-        $ssrf_guard = array_key_exists('ssrf_guard', $options) ? (bool)$options['ssrf_guard'] : false;
         $retries = max(0, min(5, (int)($options['retries'] ?? 0)));
         $retry_methods = array_values(array_unique(array_map('strtoupper', (array)($options['retry_methods'] ?? ['GET', 'HEAD', 'OPTIONS']))));
         if (!empty($options['retry_post'])) $retry_methods[] = $method;
@@ -82,7 +81,7 @@ final class Http
             $response = null;
             $redirect_count = 0;
             while (true) {
-                $target = self::validate_url($current_url, $ssrf_guard);
+                $target = self::validate_url($current_url);
                 if (!$target['ok']) {
                     $response = [
                         'status' => 0,
@@ -93,7 +92,7 @@ final class Http
                     ];
                     break;
                 }
-                $response = self::curl_once($current_method, $current_url, $current_headers, $current_body, $timeout, $connect_timeout, $max_bytes, $target, $cookie_jar);
+                $response = self::curl_once($current_method, $current_url, $current_headers, $current_body, $timeout, $connect_timeout, $max_bytes, $cookie_jar);
                 if (!$follow || !in_array((int)$response['status'], [301, 302, 303, 307, 308], true)) break;
                 $location = self::header_value((array)$response['headers'], 'location');
                 if ($location === '') break;
@@ -253,7 +252,7 @@ final class Http
         return $result;
     }
 
-    private static function curl_once(string $method, string $url, array $headers, ?string $body, int $timeout, int $connect_timeout, int $max_bytes, array $target, string $cookie_jar): array
+    private static function curl_once(string $method, string $url, array $headers, ?string $body, int $timeout, int $connect_timeout, int $max_bytes, string $cookie_jar): array
     {
         if (!function_exists('curl_init')) {
             return ['status' => 0, 'body' => '', 'error' => '服务器未启用 cURL', 'error_type' => 'curl_missing', 'headers' => []];
@@ -310,7 +309,6 @@ final class Http
         ];
         if ($method === 'HEAD') $curl_options[CURLOPT_NOBODY] = true;
         if ($body !== null) $curl_options[CURLOPT_POSTFIELDS] = $body;
-        if (!empty($target['resolve'])) $curl_options[CURLOPT_RESOLVE] = $target['resolve'];
         if ($cookie_jar !== '' && !preg_match('/[\r\n\0]/', $cookie_jar)) {
             if (is_file($cookie_jar)) $curl_options[CURLOPT_COOKIEFILE] = $cookie_jar;
             $curl_options[CURLOPT_COOKIEJAR] = $cookie_jar;
@@ -336,7 +334,7 @@ final class Http
         return ['status' => $status, 'body' => $response_body, 'error' => '', 'error_type' => '', 'headers' => $response_headers];
     }
 
-    private static function validate_url(string $url, bool $guard): array
+    private static function validate_url(string $url): array
     {
         $url = trim($url);
         if ($url === '' || strlen($url) > 8192) return ['ok' => false, 'error' => 'URL 无效', 'error_type' => 'invalid_url'];
@@ -349,118 +347,14 @@ final class Http
         if ($host === '') return ['ok' => false, 'error' => 'URL 缺少主机名', 'error_type' => 'invalid_url'];
         $port = (int)($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
         if ($port < 1 || $port > 65535) return ['ok' => false, 'error' => 'URL 端口无效', 'error_type' => 'invalid_url'];
-        if (!$guard) return ['ok' => true, 'host' => $host, 'port' => $port, 'resolve' => [], 'ips' => []];
-        $host_key = strtolower($host);
-        if (function_exists('idn_to_ascii') && preg_match('/[^\x00-\x7F]/', $host_key)) {
-            $ascii = idn_to_ascii($host_key, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
-            if (is_string($ascii) && $ascii !== '') $host_key = strtolower($ascii);
-        }
-        if (in_array($host_key, ['localhost', 'localhost.localdomain', 'metadata.google.internal', 'metadata'], true)
-            || str_ends_with($host_key, '.localhost')
-            || str_ends_with($host_key, '.local')
-            || str_ends_with($host_key, '.internal')) {
-            return ['ok' => false, 'error' => '禁止访问本机或内网地址', 'error_type' => 'ssrf_blocked'];
-        }
-        if (filter_var($host_key, FILTER_VALIDATE_IP)) {
-            if (!self::is_public_ip($host_key)) return ['ok' => false, 'error' => '禁止访问内网地址', 'error_type' => 'ssrf_blocked'];
-            return ['ok' => true, 'host' => $host_key, 'port' => $port, 'resolve' => [], 'ips' => [$host_key]];
-        }
-        $ips = self::resolve_ips($host_key);
-        if (!$ips) return ['ok' => false, 'error' => '无法解析主机', 'error_type' => 'dns_error'];
-        $public = [];
-        foreach ($ips as $ip) {
-            if (self::is_public_ip($ip)) $public[] = $ip;
-        }
-        if (!$public) return ['ok' => false, 'error' => '禁止访问内网地址', 'error_type' => 'ssrf_blocked'];
-        $resolve = [];
-        foreach ($public as $ip) $resolve[] = $host_key . ':' . $port . ':' . (str_contains($ip, ':') ? '[' . $ip . ']' : $ip);
-        return ['ok' => true, 'host' => $host_key, 'port' => $port, 'resolve' => $resolve, 'ips' => $public];
-    }
-
-    private static function resolve_ips(string $host): array
-    {
-        $ips = [];
-        if (function_exists('dns_get_record')) {
-            $records = @dns_get_record($host, DNS_A | DNS_AAAA);
-            if (is_array($records)) {
-                foreach ($records as $record) {
-                    if (!empty($record['ip'])) $ips[] = (string)$record['ip'];
-                    elseif (!empty($record['ipv6'])) $ips[] = (string)$record['ipv6'];
-                }
-            }
-        }
-        if (!$ips && function_exists('gethostbynamel')) {
-            $ipv4 = @gethostbynamel($host);
-            if (is_array($ipv4)) $ips = array_merge($ips, $ipv4);
-        }
-        $ips = array_values(array_unique(array_filter($ips, static fn(string $ip): bool => trim($ip) !== '')));
-        return array_slice($ips, 0, 16);
-    }
-
-    private static function is_public_ip(string $ip): bool
-    {
-        $ip = trim($ip, "[] \t\n\r\0\x0B");
-        if ($ip === '') return false;
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-            $long = ip2long($ip);
-            if ($long === false) return false;
-            $long = (int)sprintf('%u', $long);
-            $ranges = [
-                ['0.0.0.0', '0.255.255.255'],
-                ['10.0.0.0', '10.255.255.255'],
-                ['100.64.0.0', '100.127.255.255'],
-                ['127.0.0.0', '127.255.255.255'],
-                ['169.254.0.0', '169.254.255.255'],
-                ['172.16.0.0', '172.31.255.255'],
-                ['192.0.0.0', '192.0.2.255'],
-                ['192.168.0.0', '192.168.255.255'],
-                ['198.18.0.0', '198.19.255.255'],
-                ['198.51.100.0', '198.51.100.255'],
-                ['203.0.113.0', '203.0.113.255'],
-                ['224.0.0.0', '255.255.255.255'],
-            ];
-            foreach ($ranges as [$start, $end]) {
-                $start_long = ip2long($start);
-                $end_long = ip2long($end);
-                if ($start_long === false || $end_long === false) continue;
-                if ($long >= (int)sprintf('%u', $start_long) && $long <= (int)sprintf('%u', $end_long)) return false;
-            }
-            return true;
-        }
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-            $bin = inet_pton($ip);
-            if ($bin === false || strlen($bin) !== 16) return false;
-            if ($bin === inet_pton('::1') || $bin === inet_pton('::')) return false;
-            if (substr($bin, 0, 12) === str_repeat("\0", 12)) return false;
-            if (substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\0", 8)) {
-                $mapped = @inet_ntop(substr($bin, 12, 4));
-                return is_string($mapped) && self::is_public_ip($mapped);
-            }
-            if (substr($bin, 0, 6) === "\x00\x64\xff\x9b\x00\x01") return false;
-            $first = ord($bin[0]);
-            if (($first & 0xFE) === 0xFC) return false;
-            if ($first === 0xFE && (ord($bin[1]) & 0xC0) === 0x80) return false;
-            if ($first === 0xFF) return false;
-            if (substr($bin, 0, 4) === "\x20\x01\x0d\xb8") return false;
-            if (substr($bin, 0, 4) === "\x20\x01\x00\x00") return false;
-            if (substr($bin, 0, 2) === "\x20\x02") {
-                $mapped = @inet_ntop(substr($bin, 2, 4));
-                return is_string($mapped) && self::is_public_ip($mapped);
-            }
-            if (substr($bin, 0, 10) === str_repeat("\0", 10) && substr($bin, 10, 2) === "\xFF\xFF") {
-                $mapped = @inet_ntop(substr($bin, 12, 4));
-                return is_string($mapped) && self::is_public_ip($mapped);
-            }
-            return true;
-        }
-        return false;
+        return ['ok' => true];
     }
 
     private static function should_retry(array $response, int $attempt, int $retries, string $method, array $retry_methods): bool
     {
         if ($attempt >= $retries) return false;
         if (!in_array($method, $retry_methods, true)) return false;
-        if (in_array((string)($response['error_type'] ?? ''), ['ssrf_blocked', 'invalid_url', 'dns_error', 'json_encode_error', 'unsupported_method', 'response_too_large', 'too_many_redirects', 'invalid_redirect', 'curl_missing'], true)) return false;
+        if (in_array((string)($response['error_type'] ?? ''), ['invalid_url', 'json_encode_error', 'unsupported_method', 'response_too_large', 'too_many_redirects', 'invalid_redirect', 'curl_missing'], true)) return false;
         $status = (int)($response['status'] ?? 0);
         if ($status === 0) return true;
         return in_array($status, [408, 425, 429, 500, 502, 503, 504], true);

@@ -933,7 +933,29 @@ document.addEventListener("submit", async e => {
 window.addEventListener("load", () => {
     const shareForm = document.querySelector("form[data-plugin-share-auto='1']");
     if (shareForm) {
-        shareForm.submit();
+        const bundleUrl = shareForm.dataset.pluginShareBundle || "";
+        if (!bundleUrl || typeof DataTransfer === "undefined") {
+            shareForm.submit();
+            return;
+        }
+        fetch(bundleUrl, {credentials: "same-origin"})
+            .then((response) => {
+                if (!response.ok) throw new Error("bundle");
+                return response.blob();
+            })
+            .then((blob) => {
+                const input = document.createElement("input");
+                input.type = "file";
+                input.name = "resource_bundle_file";
+                input.hidden = true;
+                const transfer = new DataTransfer();
+                transfer.items.add(new File([blob], "plugin.zip", {type: "application/zip"}));
+                input.files = transfer.files;
+                shareForm.appendChild(input);
+                shareForm.enctype = "multipart/form-data";
+                shareForm.submit();
+            })
+            .catch(() => shareForm.submit());
         return;
     }
     const replyId = new URLSearchParams(window.location.search).get("replyid") || "";
