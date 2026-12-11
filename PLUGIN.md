@@ -1,9 +1,7 @@
 # bbs1.org 插件开发路标
 
-> 这是路标，不是 API 手册。接口以 `index.php`、`app/optional/*.php` 和现有插件为准；本文只负责告诉你往哪走、哪里有坑、交付前查什么。
->
-> AI 工作法：先侦察，再选入口，抄最接近的插件，只写插件目录，最后自检。没查到源码就停下来读，不要凭记忆补接口。
->
+> 这是路标，不是 API 手册。接口以 `index.php`、`app/optional/*.php` 等当前项目代码为准；本文只负责告诉你往哪走、哪里有坑、交付前查什么。
+> AI 工作法：先侦察，再选入口，按当前项目代码实现，只写插件目录，最后自检。没查到源码就停下来读，不要凭记忆补接口。
 > 阅读路径：开工读 §0–§3；写功能按需查 §4–§8；交付看 §9–§10。不要从头背到尾。
 
 ## 0. 开工前 60 秒
@@ -12,8 +10,6 @@
 rg -n "^function (page|form_shell|form_token|json_response|route_url|need_login|need_admin|need_manage|h|app_db_|topic_list_|plugin_)" index.php
 rg -n "hook\('[^']+'" index.php app/optional
 rg -n "data-slot=" index.php app/optional
-ls app/plugins/<最接近的插件>
-rg -n "function .*<关键词>|'hooks'|'routes'|'links'|'admin_tabs'|'assets'" app/plugins/<最接近的插件>/plugin.php
 ```
 
 **只记五条**：只写插件目录且全部前缀；manifest 静态数组且版本必升；逐行 Hook 不查库；输出 `h()`、改状态 POST+CSRF、权限先查；HTTP/AI/邮件/DB/定时任务全走核心。
@@ -28,22 +24,6 @@ rg -n "function .*<关键词>|'hooks'|'routes'|'links'|'admin_tabs'|'assets'" ap
 | AI / 邮件 / 出站 HTTP | `app/optional/Ai.php` / `Mail.php` / `Http.php` |
 | 后台壳与页面 | `app/optional/Admin.php` |
 | 前台公共 JS API | `app/assets/index.js` |
-
-### 抄作业地图
-
-| 要做的事 | 先读 |
-| --- | --- |
-| 最小配置、安装、钩子、积分变动 | `like_coin`、`points_mall` |
-| 后台 Tab、路由、AJAX、市场/分享/多文件 | `plugin_market_receiver` |
-| 自渲染 SPA、成员、私信、固定框架 | `group_chat` |
-| 主题换肤、列表/详情模板接管 | `yyds_dzx`、`dz72_classic` |
-| 采集、队列、AI 回帖、内容导入 | `ai_reply`、`ai_neighbor`、`x_featured` |
-| 自渲染列表、详情、批量导入 | `software_picks`、`game_picks` |
-| 音频/视频 Range、大文件流 | `repeater`、`x_featured` |
-| 多文件资源、静态目录、终端类页面 | `web_ssh` |
-| 主题与物品库关联展示 | `item_index` |
-
-先读最接近的一个，不要同时抄五个；业务结构和接口都以当前项目代码为准。
 
 ## 1. 先选入口
 
@@ -65,8 +45,8 @@ rg -n "function .*<关键词>|'hooks'|'routes'|'links'|'admin_tabs'|'assets'" ap
 1. **身份**：目录名与 manifest `id` 一致，只用 `[a-z0-9_-]`。PHP 函数 `id_`、常量 `ID_`、类 `Id...`、JS 函数/顶层变量 `id_`、私有 Hook `id.`、CSS 类/变量/`data-*`/事件 `id-*`、`--id-*`、`data-id-*`。自有文件、锁、缓存、Cookie、`localStorage` 键也必须带 ID。
 2. **边界**：只写 `app/plugins/<id>/`。不改核心，不引入框架/Composer，不注册无前缀全局，不直接调用其他插件的函数/类/常量，不依赖其他插件的 CSS/JS。跨插件能力只能走私有 Hook：提供方未启用时 Hook 无人注册、原值返回，消费方据此降级。
 3. **文件**：`plugin.php` 开头必须是 `if (!defined('APP_ROOT')) exit;`。路径用 `DATA_DIR`、`PLUGIN_DIR`、`UPLOAD_DIR`，不要硬编码部署目录。
-4. **manifest**：必须写 `id`、`name`、`version`、`description`、`author`；按需声明 `assets`、`assets_mode`、`hooks`、`links`、`routes`、`admin_tabs`、`cron`、`install`、`uninstall`、`entries`。manifest 必须是**静态字面量数组**：顶层直接 `return [...]`；值只允许字符串、数字、布尔、`null`、嵌套数组、`__DIR__` / `__FILE__` / `__LINE__`、顶层 `const` / `define()` 的单字面量常量，以及字符串 `.` 拼接。禁止函数调用、变量、闭包（含 `static fn`）、`array_merge()`、类常量、展开运算符和条件表达式；`hooks` 回调只能是函数名字符串。核心同步用 tokenizer 静态解析，**不再 include 插件文件**；解析失败会以「插件定义必须是静态返回的数组」或「插件语法错误」自动停用插件。需要动态值就改成顶层 `const` 或命名函数。
-5. **版本**：只要动过 `plugin.php` 一行（含空白），manifest `version` 必须递增，至少补丁位。`description` 面向普通用户，只写可感知功能和收益，不写技术实现、依赖、版本更新点。
+4. **manifest**：必须写 `id`、`name`、`version`、`description`、`author`；按需声明 `assets`（多文件模式可省略）、`assets_mode`、`hooks`、`links`、`routes`、`admin_tabs`、`cron`、`install`、`uninstall`、`entries`。manifest 必须是**静态字面量数组**：顶层直接 `return [...]`；值只允许字符串、数字、布尔、`null`、嵌套数组、`__DIR__` / `__FILE__` / `__LINE__`、顶层 `const` / `define()` 的单字面量常量，以及字符串 `.` 拼接。禁止函数调用、变量、闭包（含 `static fn`）、`array_merge()`、类常量、展开运算符和条件表达式；`hooks` 回调只能是函数名字符串。核心同步用 tokenizer 静态解析，**不再 include 插件文件**；解析失败会以「插件定义必须是静态返回的数组」或「插件语法错误」自动停用插件。需要动态值就改成顶层 `const` 或命名函数。
+5. **版本**：只要动过插件目录里的任何文件（`plugin.php`、`includes/`、`plugin.css` / `plugin.js`、`assets/`），manifest `version` 必须递增，至少补丁位。`description` 面向普通用户，只写可感知功能和收益，不写技术实现、依赖、版本更新点。
 6. **生命周期**：新插件同步后默认停用；市场安装/更新后也会停用，再次启用时才执行当前版本 `install`。`install` 必须可重复执行，只建自己的表、列、索引；Schema 函数只能在 `install` 里调用。`uninstall` 只删插件明确拥有的数据，不碰用户内容和别人的附件。读取旧配置要补默认值并归一化布尔、枚举、长度和上下限。
 7. **数据**：建表/补列/索引/删表用 `app_db_*`；普通查询用 `q()`、`one()`、`val()`，多步写入用 `tx()`。插件表前缀 `plugin_<id>_`；核心表原则上不改，确需加列必须叫 `plugin_<id>_<字段>`，用 `app_db_ensure_columns()` / `app_db_drop_column()`，禁止手拼 `ALTER TABLE`。Upsert 键必须有主键或唯一索引。
 8. **N+1**：查询数随页内行数线性增长就是违规。列表、回帖、逐行 Hook 内禁止逐条查库；先收集 ID，分块 `IN (...)` 批量取，再内存映射。详情页整页只触发一次的查询不算违规。
@@ -74,15 +54,24 @@ rg -n "function .*<关键词>|'hooks'|'routes'|'links'|'admin_tabs'|'assets'" ap
 10. **输出与权限**：所有外部/用户数据输出前 `h()`；URL 用 `route_url()` / `admin_url()` / `base_url()`。发帖、回帖、管理、用户数据路由必须显式 `need_login()` / `need_admin()` / `need_manage()` 或对应 `can_manage_*()`。改状态只接受 POST，调用 `require_post()`，表单带 `form_token()`。
 11. **安全**：文件名和路径走白名单，拒绝 `..`、绝对路径、符号链接、可执行扩展名。上传/远程文件限制协议、主机、类型、大小，拒绝内网地址、凭据 URL 和脚本。Cookie、Token、密码、密钥不得进入页面、日志、错误信息、队列键或公开文件。
 12. **外部服务**：HTTP 只用 `http_request()` / `http_get()` / `http_post()` / `http_json()`；邮件只用 `mail_send()`；AI 只用 `ai_chat()` / `ai_chat_text()`。不要自己写 cURL、`file_get_contents()`、SMTP 或 API Key 配置。统一服务已带超时、大小上限、重定向限制、SSRF 校验和日志。
-13. **资源**：固定 CSS/JS 放 manifest `assets`，或直接放插件目录的 `plugin.css` / `plugin.js`。资源函数无参数、返回源码、不依赖当前用户/页面/CSRF；动态值通过 `data-*` 传。只在少数页面用的重型资源声明 `assets_mode => 'ondemand'`，并在真正产出该页 HTML 的函数里 `plugin_asset_require()`。
+13. **资源**：默认多文件，固定 CSS/JS 放插件目录的 `plugin.css` / `plugin.js`，核心自动登记，manifest 不需要 `assets`；需要动态生成或特殊路径时才用 `assets` 回调或 `['file' => ...]`。资源函数无参数、返回源码、不依赖当前用户/页面/CSRF；动态值通过 `data-*` 传。只在少数页面用的重型资源声明 `assets_mode => 'ondemand'`，并在真正产出该页 HTML 的函数里 `plugin_asset_require()`。
 14. **前端**：不要改 `app/assets/plugins.css` / `plugins.js`。插件 JS 由核心自动包 IIFE，异常不外溢；仍需给函数、顶层变量、全局导出、事件、存储键加前缀。导出到 `window.<id>`，不要覆盖 `window.bbs1`。选择器限定在自有根容器，不覆盖 `body`、通用标签、核心类或其他插件类。
 15. **定时任务**：manifest `cron` 注册，任务名插件内唯一，`callback` 是已定义函数名。回调必须幂等，用互斥锁、唯一来源键和可重试队列；多请求任务用唯一 `queue_key`。租约 30 分钟，预计超过 5 分钟的任务要在循环里调用 `\app\optional\Cron::cron_lease_touch()`。
 16. **Hook 契约**：回调是函数名字符串。普通过滤器返回修改后的值，返回 `null` 表示不修改；追加式 Hook 必须返回 `$value . 自身输出`，不能返回空串覆盖别人。私有 Hook 回调**不得抛异常**：`plugin_call()` 捕获异常会停用提供方插件；拒绝要表达为返回值。
 17. **代码风格**：原生 PHP，参数类型明确，分支可读，错误信息简短。新写的代码不加注释，解释放交付说明/对话；已有注释不要动。
 
-**以当前项目代码为准**：新插件直接使用 `index.php`、`app/optional/*.php` 和现有插件里已有的函数、字段与 Hook；不要凭记忆造接口。
+**以当前项目代码为准**：新插件直接使用 `index.php`、`app/optional/*.php` 等当前项目代码里已有的函数、字段与 Hook；不要凭记忆造接口。
 
-## 3. 最小骨架
+## 3. 最小骨架（多文件，推荐）
+
+```text
+app/plugins/demo/
+├── plugin.php
+├── plugin.css
+└── plugin.js
+```
+
+`plugin.php`：
 
 ```php
 <?php
@@ -107,11 +96,6 @@ function demo_install(array $plugin): void
     );
 }
 
-function demo_css(): string
-{
-    return '.demo-badge{color:var(--brand);font-size:var(--font-size-sm)}';
-}
-
 function demo_footer($html, array $ctx): string
 {
     if (($ctx['page_type'] ?? '') === 'admin') return (string)$html;
@@ -121,7 +105,7 @@ function demo_footer($html, array $ctx): string
 function demo_page(array $plugin): void
 {
     need_login();
-    page('Demo', '<div class="demo-badge">Demo</div>');
+    page('Demo', '<button type="button" class="demo-badge" data-demo-toggle>Demo</button><div class="demo-panel" data-demo-panel>内容</div>');
 }
 
 return [
@@ -130,14 +114,32 @@ return [
     'version' => DEMO_VERSION,
     'description' => '在页脚显示演示标记，并提供一个示例页面。',
     'author' => 'your-name',
-    'assets' => ['css' => 'demo_css'],
     'hooks' => ['page.footer' => 'demo_footer'],
     'routes' => ['demo' => 'demo_page'],
     'install' => 'demo_install',
 ];
 ```
 
-骨架只演示接线，不要照抄成全局无条件输出。真实插件先判断路由、页面类型或 HTML 锚点。
+`plugin.css`：
+
+```css
+.demo-badge{color:var(--brand);font-size:var(--font-size-sm)}
+.demo-panel{display:none}
+.demo-panel.is-open{display:block}
+```
+
+`plugin.js`：
+
+```js
+document.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-demo-toggle]');
+    if (!button) return;
+    var panel = document.querySelector('[data-demo-panel]');
+    if (panel) panel.classList.toggle('is-open');
+});
+```
+
+多文件是默认形态：`plugin.css` / `plugin.js` 由核心自动登记，manifest 不用写 `assets`；插件目录有 `plugin.php` 之外的文件时，分享/下载和市场安装都会按整包 ZIP 处理。逻辑变多再把 PHP 拆到 `includes/`，`plugin.php` 只保留入口、`require` 和 manifest。图片、字体、PDF 等放 `assets/`，用 `plugin_static_url()` 取地址。
 
 ## 4. Hook 地图
 
@@ -217,10 +219,10 @@ return [
 ```php
 'links' => [
     'top_menu' => [
-        ['text' => '积分商城', 'route' => 'points_mall', 'when' => ['config' => ['key' => 'enabled', 'default' => true]]],
+        ['text' => '演示入口', 'route' => 'demo_shop', 'when' => ['config' => ['key' => 'enabled', 'default' => true]]],
     ],
     'profile_card' => [
-        ['text' => '我的订单', 'route' => 'points_mall_orders', 'icon' => 'pages', 'when' => ['login' => true, 'self' => true]],
+        ['text' => '我的记录', 'route' => 'demo_orders', 'icon' => 'pages', 'when' => ['login' => true, 'self' => true]],
     ],
 ],
 ```
@@ -236,10 +238,10 @@ return [
 **后台 Tab 三件套**：
 
 ```php
-'admin_tabs' => ['points_mall' => 'points_mall_admin_page'],
+'admin_tabs' => ['demo' => 'demo_admin_page'],
 'links' => [
     'admin_tabs' => [
-        ['key' => 'points_mall', 'label' => '兑换商城', 'route' => 'admin', 'params' => ['tab' => 'points_mall']],
+        ['key' => 'demo', 'label' => '演示后台', 'route' => 'admin', 'params' => ['tab' => 'demo']],
     ],
 ],
 ```
@@ -265,9 +267,11 @@ return [
 
 ## 6. 资源、前端与自渲染页
 
+**默认多文件**：新插件从 `plugin.php` + `plugin.css` + `plugin.js` 开始，需要时再加 `includes/`、`assets/`。`plugin.css` / `plugin.js` 由核心自动发现，manifest 不用写 `assets`；插件目录有额外文件时，分享/下载和市场安装都按整包 ZIP 处理。单文件只适用于没有资源、逻辑极少的插件。
+
 **公共还是按需**：
 
-- 几乎每页都要用：留在公共合集，manifest 写 `assets`，或直接放 `plugin.css` / `plugin.js`。
+- 几乎每页都要用：留在公共合集；默认的 `plugin.css` / `plugin.js` 已由核心登记。
 - 只在少数路由/弹层/编辑器用：`'assets_mode' => 'ondemand'`，也可分类型 `['css' => 'common', 'js' => 'ondemand']`。
 - 登记必须放在真正产出该页 HTML 的 Hook 里：`plugin_asset_require('id')`，只用到一类就传 `'css'` / `'js'`。不要在 `page.before_render`、`page.head`、`page.header`、`page.footer`、`page.seo`、`page.template*`、`top.menu_links`、`top.bar.actions`、`user.menu_links`、`sidebar.feature_links`、`sidebar.stack` 等全局 Hook 里无条件登记；确需全局时先判断 `route` / `page_type` / `plugin_route`。
 - AJAX 局部 HTML 不会自动补资源；需要时把 `plugin_asset_require()` 返回的句柄并入自己的响应，前端按 `url` 补标签并按 `id` 去重。`json_response()` 也会自动带 `assets`，但核心前端不会主动注入。
@@ -377,7 +381,9 @@ $js = \app\optional\Plugin::plugin_assets_html('js');
 
 ## 10. 交付前自检
 
-- [ ] `php -l app/plugins/<id>/plugin.php` 通过，`git diff --check` 无输出。
+- [ ] 全面优化插件项目质量、确保界面精致、细节完美，以提升 100 倍为目标完成，而不是只满足“能用”。
+- [ ] 使用多文件结构：`plugin.php` + `plugin.css` / `plugin.js`；资源由核心自动登记，没有重复声明 `assets`。
+- [ ] `php -l` 检查插件目录下所有 PHP 文件通过，`git diff --check` 无输出。
 - [ ] manifest 是静态字面量数组；`hooks` 回调全是函数名字符串；`version` 已递增；`description` 仍准确。
 - [ ] 后台同步后 `app_plugins.status` 不是 `error`；启用后入口、页面、表单都能打开。
 - [ ] 列表/回帖逐行路径没有逐条查库；批量预载或占位符路径最终 HTML 无残留占位符。
@@ -394,8 +400,8 @@ $js = \app\optional\Plugin::plugin_assets_html('js');
 **给 AI 的最小提示**：
 
 ```text
-先读 PLUGIN.md，再读最接近的现有插件和核心源码。
-在 app/plugins/<id>/plugin.php 开发，只用插件目录。
+先读 PLUGIN.md，再读核心源码。
+在 app/plugins/<id>/ 下用多文件结构开发（plugin.php + plugin.css / plugin.js），只用插件目录。
 需求：<功能、入口、设置项、权限、数据归属>。
 不熟悉的接口先 rg 查源码，不要猜；跨插件能力用私有 Hook。
 完成后升 version，跑 php -l 和 git diff --check，按 §10 自检。
