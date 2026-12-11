@@ -624,6 +624,10 @@ function plugin_id_valid(string $id): bool
 {
     return Plugin::plugin_id_valid($id);
 }
+function plugin_is_multifile(string $id): bool
+{
+    return Plugin::plugin_is_multifile($id);
+}
 function plugin_runtime_cache_reset(): void
 {
     unset($GLOBALS['__hook_registry']);

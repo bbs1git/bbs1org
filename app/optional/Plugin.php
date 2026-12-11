@@ -36,12 +36,12 @@ final class Plugin
 
     private static function plugin_runtime_cache_rows_valid(array $rows): bool
     {
-        $fields = array_fill_keys(['id', 'name', 'version', 'file', 'config', 'entries', 'hooks', 'links', 'routes', 'admin_tabs', 'assets', 'assets_mode', 'cron'], true);
+        $fields = array_fill_keys(['id', 'name', 'version', 'file', 'config', 'entries', 'hooks', 'links', 'routes', 'admin_tabs', 'assets', 'assets_mode', 'multifile', 'cron'], true);
         foreach ($rows as $row) {
             if (!is_array($row) || array_diff_key($row, $fields) || array_diff_key($fields, $row)) return false;
             $id = (string)$row['id'];
             $file = str_replace('\\', '/', ltrim((string)$row['file'], '/'));
-            if (!is_string($row['name']) || !is_string($row['version'])) return false;
+            if (!is_string($row['name']) || !is_string($row['version']) || !is_bool($row['multifile'])) return false;
             if (!self::plugin_id_valid($id) || $id === 'plugin_market' || $file !== 'app/plugins/' . $id . '/plugin.php') return false;
             foreach (['config', 'entries', 'hooks', 'links', 'routes', 'admin_tabs', 'assets', 'cron'] as $field) {
                 if (!is_array($row[$field])) return false;
@@ -73,6 +73,7 @@ final class Plugin
                 'admin_tabs' => is_array($manifest['admin_tabs'] ?? null) ? $manifest['admin_tabs'] : [],
                 'assets' => is_array($manifest['assets'] ?? null) ? $manifest['assets'] : [],
                 'assets_mode' => self::plugin_assets_mode_normalize($manifest['assets_mode'] ?? ''),
+                'multifile' => self::plugin_is_multifile($id),
                 'cron' => is_array($manifest['cron'] ?? null) ? $manifest['cron'] : [],
             ];
         }
@@ -116,6 +117,12 @@ final class Plugin
     public static function plugin_id_valid(string $id): bool
     {
         return preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/', $id) === 1;
+    }
+
+    public static function plugin_is_multifile(string $id): bool
+    {
+        if (!self::plugin_id_valid($id)) return false;
+        return is_file(self::plugin_directory_path($id) . '/plugin.php') && self::plugin_directory_has_extra_files($id);
     }
 
     public static function plugin_load(array $plugin): void
@@ -970,7 +977,7 @@ final class Plugin
         if (preg_match('/^\s*```\s*[\w-]*\s*$/m', $code)) err('插件代码包含独立的 Markdown 代码块标记，无法安全分享');
         $body = "```php\n" . rtrim($code) . "\n```";
         $resource_bundle = '';
-        if (self::plugin_directory_has_extra_files($id)) {
+        if (self::plugin_is_multifile($id)) {
             $bundle_dir = DATA_DIR . '/plugin-share-bundles';
             require_writable_dir($bundle_dir, '分享压缩包目录不可写');
             self::plugin_share_bundle_cleanup($bundle_dir);
@@ -1042,7 +1049,7 @@ final class Plugin
         if (!is_string($code) || $code === '') err('插件文件不存在或为空');
         $version = trim((string)preg_replace('/[^A-Za-z0-9._-]+/', '_', (string)($plugin['version'] ?? '')), '._-');
         if ($version === '') $version = 'unknown';
-        if (self::plugin_directory_has_extra_files($id)) {
+        if (self::plugin_is_multifile($id)) {
             require_writable_dir(DATA_DIR, 'app/data 目录不可写');
             foreach (glob(DATA_DIR . '/plugin-download-*.zip') ?: [] as $old) {
                 $old_mtime = @filemtime($old);
