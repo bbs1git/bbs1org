@@ -501,7 +501,7 @@ final class Plugin
             if (!self::plugin_id_valid($plugin_id) || $topic_id < 1) return ['ok' => 0, 'message' => '插件市场参数无效', 'plugins' => []];
             $feed_url = append_url_query($feed_url, ['id' => $plugin_id, 'topic_id' => $topic_id, 'authorization_code' => trim($authorization_code) !== '' ? trim($authorization_code) : null]);
         }
-        $response = self::remote_http_request($feed_url, $need_code ? 8 : 5, ['Accept: application/json']);
+        $response = self::remote_http_request($feed_url, $need_code ? 30 : 5, ['Accept: application/json']);
         if (!$response['ok']) {
             if (!$need_code) {
                 $stale = self::plugin_market_cache_read(false, $market_view);
