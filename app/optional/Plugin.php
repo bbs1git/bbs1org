@@ -36,11 +36,12 @@ final class Plugin
 
     private static function plugin_runtime_cache_rows_valid(array $rows): bool
     {
-        $fields = array_fill_keys(['id', 'file', 'config', 'entries', 'hooks', 'links', 'routes', 'admin_tabs', 'assets', 'assets_mode', 'cron'], true);
+        $fields = array_fill_keys(['id', 'name', 'version', 'file', 'config', 'entries', 'hooks', 'links', 'routes', 'admin_tabs', 'assets', 'assets_mode', 'cron'], true);
         foreach ($rows as $row) {
             if (!is_array($row) || array_diff_key($row, $fields) || array_diff_key($fields, $row)) return false;
             $id = (string)$row['id'];
             $file = str_replace('\\', '/', ltrim((string)$row['file'], '/'));
+            if (!is_string($row['name']) || !is_string($row['version'])) return false;
             if (!self::plugin_id_valid($id) || $id === 'plugin_market' || $file !== 'app/plugins/' . $id . '/plugin.php') return false;
             foreach (['config', 'entries', 'hooks', 'links', 'routes', 'admin_tabs', 'assets', 'cron'] as $field) {
                 if (!is_array($row[$field])) return false;
@@ -54,13 +55,15 @@ final class Plugin
         $rows = $refresh ? null : json_decode(setting('cache_plugins'), true);
         if (is_array($rows) && self::plugin_runtime_cache_rows_valid($rows)) return $rows;
         $rows = [];
-        foreach (q("SELECT id,file,manifest_json,config_json,entries_json FROM app_plugins WHERE enabled=1 ORDER BY id")->fetchAll() as $row) {
+        foreach (q("SELECT id,name,version,file,manifest_json,config_json,entries_json FROM app_plugins WHERE enabled=1 ORDER BY id")->fetchAll() as $row) {
             $id = (string)($row['id'] ?? '');
             $file = str_replace('\\', '/', ltrim((string)($row['file'] ?? ''), '/'));
             $manifest = plugin_json_decode($row['manifest_json'] ?? '', null);
             if (!self::plugin_id_valid($id) || $id === 'plugin_market' || $file !== 'app/plugins/' . $id . '/plugin.php' || $manifest === null) continue;
             $rows[] = [
                 'id' => $id,
+                'name' => (string)($row['name'] ?? ''),
+                'version' => (string)($row['version'] ?? ''),
                 'file' => $file,
                 'config' => plugin_json_decode($row['config_json'] ?? '') ?? [],
                 'entries' => plugin_json_decode($row['entries_json'] ?? '') ?? [],
