@@ -3437,12 +3437,12 @@ if ($plugin_force_sync !== '') {
     foreach (explode(',', $plugin_force_sync) as $plugin_force_id) {
         if (Plugin::plugin_id_valid($plugin_force_id)) $plugin_force_ids[] = $plugin_force_id;
     }
+    save_settings_values(['plugin_force_sync' => '']);
     if ($plugin_force_ids !== []) {
         Plugin::plugin_registry_sync($plugin_force_ids, true);
         $plugin_assets_changed = true;
         $plugin_assets_ids = array_merge($plugin_assets_ids, $plugin_force_ids);
     }
-    save_settings_values(['plugin_force_sync' => '']);
 }
 $plugin_sync_pending = (string)setting('plugin_sync_pending', '0');
 if ($plugin_sync_pending !== '0' && $plugin_sync_pending !== '') {
@@ -3454,6 +3454,7 @@ if ($plugin_sync_pending !== '0' && $plugin_sync_pending !== '') {
         }
         if ($plugin_sync_ids === []) $plugin_sync_ids = null;
     }
+    save_settings_values(['plugin_sync_pending' => '0']);
     Plugin::plugin_registry_sync($plugin_sync_ids);
     $plugin_assets_changed = true;
     if ($plugin_sync_ids === null) {
@@ -3461,7 +3462,6 @@ if ($plugin_sync_pending !== '0' && $plugin_sync_pending !== '') {
     } else {
         $plugin_assets_ids = array_merge($plugin_assets_ids, $plugin_sync_ids);
     }
-    save_settings_values(['plugin_sync_pending' => '0']);
 }
 if ($plugin_assets_changed) {
     Plugin::plugin_assets_rebuild($plugin_assets_full ? null : array_values(array_unique($plugin_assets_ids)));
