@@ -19,6 +19,7 @@
 - 禁止以 `function_exists()`、`class_exists()` 或类似兼容分支定义无前缀的插件函数、类或常量。插件之间不得直接调用对方的函数、类或常量，也不得依赖对方的 CSS/JavaScript；确需共享代码能力时，由提供方插件注册以自身 ID 为前缀的私有 Hook（如 `foo_bar.render_card`），消费方插件通过 `hook()` 调用并传入缺省值：提供方未安装或未启用时 Hook 无人注册、原值返回，消费方据此优雅降级，不得出现依赖错误。仅全站通用的能力才移入核心，并使用正式的核心函数或 Hook。
 - `plugin.php` 开头必须包含 `if (!defined('APP_ROOT')) exit;`。
 - manifest 必须准确声明 `id`、`name`、`version`、`description`、`author`；按需声明 `assets`、`assets_mode`、`hooks`、`links`、`routes`、`admin_tabs`、`cron`、`install`、`uninstall`。`assets` 可省略：插件目录里存在 `plugin.css` / `plugin.js` 时核心会自动登记。
+- manifest 必须是**静态字面量数组**：顶层直接 `return [...]`，值只允许字符串、数字、布尔、`null`、嵌套数组、`__DIR__` / `__FILE__` / `__LINE__`、顶层 `const` / `define()` 的单字面量常量，以及字符串 `.` 拼接。禁止函数调用、变量、闭包（含 `static fn`）、`array_merge()`、类常量、展开运算符和条件表达式；`hooks` 的回调只能是函数名字符串。核心同步时不再 `include` 插件文件取 manifest，而是用 tokenizer 静态解析，解析失败会以「插件定义必须是静态返回的数组」或「插件语法错误」自动停用插件。需要动态值时，改成顶层 `const` 或命名函数。
 - `description` 面向普通用户，只说明用户可感知的功能和收益，语言简短易懂；不得写技术实现、协议或依赖、数据库与任务调度等技术名词，也不得写版本更新点或开发说明。
 - 所有插件源码修改，无论是功能、修复、样式、脚本还是重构，都必须同步提升该插件 manifest 的 `version`，至少递增补丁版本；不得沿用原版本号。涉及用户可感知能力时，`description` 也必须与当前能力一致。
 - 插件读写路径使用 `DATA_DIR`、`PLUGIN_DIR`、`UPLOAD_DIR` 等核心常量，禁止硬编码部署目录；缓存和运行数据统一放入 `DATA_DIR`，公开附件地址由附件所属插件生成，共享上传目录分片使用 `upload_hash_dir()`。
@@ -447,6 +448,7 @@ function hello_collect(array $plugin, array $task): string
 - 配置默认值、非法输入、边界值、旧配置和旧数据均可正常处理。
 - 数据库占位符、唯一约束、索引、事务和 SQLite/MySQL/PostgreSQL 兼容性已检查：所有 `db_driver()` 分支都显式覆盖 `pgsql`（见「跨库 SQL 速查」），未出现 `LIMIT m,n`、`AUTOINCREMENT`、`date(x,'unixepoch')` 这类只在 MySQL 或 SQLite 成立的写法。
 - 只要动过 `plugin.php` 一行（含注释、空白、行尾），manifest 的 `version` 就必须递增；只改核心文件时不要去动插件版本号。漏升的后果是实打实的：后台「可更新」提示由 `Plugin::plugin_market_update_available()` 的 `version_compare($remote, $local, '>')` 判定，版本号不变就永远不提示更新；插件导出文件名是 `插件ID_版本.php1`，同版本号会互相覆盖。manifest 在文件末尾，核对时以最后的 `return [...]` 为准，不要取文件里第一处 `'version'`。
+- manifest 已核对为静态字面量数组：顶层 `return [...]` 内没有函数调用、变量、闭包、`array_merge()`、类常量、展开运算符或条件表达式，`hooks` 回调全部是函数名字符串；需要动态值的地方已改成顶层 `const` 或命名函数。
 - 插件描述已同步更新，未修改插件职责之外的核心文件或生成资源。
 - 按需模式已核对：声明了 `assets_mode` 的插件，每个会用到其界面的页面都在对应 Hook 里调用了 `plugin_asset_require()`；只用样式或只用脚本的页面已传 `'css'` / `'js'` 缩小加载范围；未登记该资源的页面确认不加载它，已登记的页面确认标签只出现一次。全局渲染 Hook 中没有任何无条件的 `plugin_asset_require()` 调用，确需全局的已在交付说明里写明理由。
 - 已运行 `php -l app/plugins/插件ID/plugin.php` 和 `git diff --check`。
