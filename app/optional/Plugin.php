@@ -2313,21 +2313,26 @@ final class Plugin
             }
         }
         $ids[] = $id;
-        return 'p:' . implode(',', array_slice(array_unique($ids), -100));
+        $ids = array_values(array_unique($ids));
+        return count($ids) > 100 ? '1' : 'p:' . implode(',', $ids);
     }
 
     private static function plugin_force_sync_mark(string $id): string
     {
+        $force = (string)setting('plugin_force_sync', '');
+        if ($force === '*') return '*';
         $ids = [];
-        foreach (explode(',', (string)setting('plugin_force_sync', '')) as $value) {
+        foreach (explode(',', $force) as $value) {
             if (self::plugin_id_valid($value)) $ids[] = $value;
         }
         $ids[] = $id;
-        return implode(',', array_slice(array_unique($ids), -100));
+        $ids = array_values(array_unique($ids));
+        return count($ids) > 100 ? '*' : implode(',', $ids);
     }
 
     private static function plugin_force_sync_clear(string $id): void
     {
+        if ((string)setting('plugin_force_sync', '') === '*') return;
         $ids = [];
         foreach (explode(',', (string)setting('plugin_force_sync', '')) as $value) {
             if (self::plugin_id_valid($value) && $value !== $id) $ids[] = $value;
