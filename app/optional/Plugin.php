@@ -766,6 +766,220 @@ final class Plugin
         return null;
     }
 
+    private static function plugin_manifest_code_parse(string $code, string $file, ?string &$error = null): ?array
+    {
+        $error = '插件定义必须是静态返回的数组';
+        try {
+            $tokens = token_get_all($code, TOKEN_PARSE);
+        } catch (Throwable $e) {
+            $error = '插件语法错误：' . $e->getMessage();
+            return null;
+        }
+        $count = count($tokens);
+        $next_code_token = static function (int $offset) use ($tokens, $count): int {
+            for ($i = $offset; $i < $count; $i++) {
+                if (!is_array($tokens[$i]) || !in_array($tokens[$i][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) return $i;
+            }
+            return -1;
+        };
+        $literal_string = static function ($token): ?string {
+            if (!is_array($token) || $token[0] !== T_CONSTANT_ENCAPSED_STRING || strlen($token[1]) < 2) return null;
+            $quote = $token[1][0];
+            if ($quote !== "'" && $quote !== '"') return null;
+            $value = substr($token[1], 1, -1);
+            return $quote === "'" ? (string)preg_replace('/\\\\([\\\\\'])/', '$1', $value) : stripcslashes($value);
+        };
+        $literal_number = static function (string $literal): int|float {
+            $literal = str_replace('_', '', $literal);
+            if (preg_match('/^0[xX][0-9a-fA-F]+$/D', $literal) === 1) return (int)hexdec(substr($literal, 2));
+            if (preg_match('/^0[bB][01]+$/D', $literal) === 1) return (int)bindec(substr($literal, 2));
+            if (preg_match('/^0[oO][0-7]+$/D', $literal) === 1) return (int)octdec(substr($literal, 2));
+            if (preg_match('/^0[0-7]+$/D', $literal) === 1) return (int)octdec($literal);
+            if (str_contains($literal, '.') || stripos($literal, 'e') !== false) return (float)$literal;
+            return (int)$literal;
+        };
+        $decode_constant = static function ($token) use ($literal_string, $literal_number) {
+            if (!is_array($token)) return null;
+            if ($token[0] === T_CONSTANT_ENCAPSED_STRING) return $literal_string($token);
+            if ($token[0] === T_LNUMBER) return $literal_number($token[1]);
+            if ($token[0] === T_DNUMBER) return (float)str_replace('_', '', $token[1]);
+            if ($token[0] === T_STRING) {
+                $lower = strtolower($token[1]);
+                if ($lower === 'true') return true;
+                if ($lower === 'false') return false;
+                if ($lower === 'null') return null;
+            }
+            return null;
+        };
+        $brace_depth = 0;
+        $constants = [];
+        $return_arrays = [];
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+            if ($token === '{' || (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
+                $brace_depth++;
+                continue;
+            }
+            if ($token === '}') {
+                $brace_depth = max(0, $brace_depth - 1);
+                continue;
+            }
+            if ($brace_depth !== 0) continue;
+            if (is_array($token) && $token[0] === T_CONST) {
+                for ($j = $i + 1; $j < $count && $tokens[$j] !== ';'; $j++) {
+                    if (!is_array($tokens[$j]) || $tokens[$j][0] !== T_STRING) continue;
+                    $equal = $next_code_token($j + 1);
+                    $value_at = $equal >= 0 && $tokens[$equal] === '=' ? $next_code_token($equal + 1) : -1;
+                    if ($value_at < 0) continue;
+                    $after = $next_code_token($value_at + 1);
+                    if ($after >= 0 && $tokens[$after] !== ';' && $tokens[$after] !== ',') continue;
+                    $decoded = $decode_constant($tokens[$value_at]);
+                    if ($decoded !== null) $constants[$tokens[$j][1]] = $decoded;
+                }
+                continue;
+            }
+            if (is_array($token) && in_array($token[0], [T_STRING, T_NAME_FULLY_QUALIFIED], true) && strcasecmp(ltrim($token[1], '\\'), 'define') === 0) {
+                $open = $next_code_token($i + 1);
+                $name_at = $open >= 0 && $tokens[$open] === '(' ? $next_code_token($open + 1) : -1;
+                $comma = $name_at >= 0 ? $next_code_token($name_at + 1) : -1;
+                $value_at = $comma >= 0 && $tokens[$comma] === ',' ? $next_code_token($comma + 1) : -1;
+                $name = $name_at >= 0 ? $literal_string($tokens[$name_at]) : null;
+                $decoded = $value_at >= 0 ? $decode_constant($tokens[$value_at]) : null;
+                $after = $value_at >= 0 ? $next_code_token($value_at + 1) : -1;
+                if ($after >= 0 && $tokens[$after] !== ',' && $tokens[$after] !== ')') $decoded = null;
+                if (is_string($name) && preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $name) === 1 && $decoded !== null) {
+                    $constants[$name] = $decoded;
+                }
+                continue;
+            }
+            if (!is_array($token) || $token[0] !== T_RETURN) continue;
+            $start = $next_code_token($i + 1);
+            if ($start < 0) continue;
+            if ($tokens[$start] === '[') {
+                $return_arrays[] = $start;
+            } elseif (is_array($tokens[$start]) && $tokens[$start][0] === T_ARRAY) {
+                $return_arrays[] = $start;
+            }
+        }
+        $parse_element = null;
+        $parse_value = function (int &$index) use (&$parse_value, &$parse_element, $tokens, $next_code_token, $literal_string, $literal_number, $constants, $file): array {
+            $index = $next_code_token($index);
+            if ($index < 0) return [false, null];
+            $token = $tokens[$index];
+            if ($token === '[' || (is_array($token) && $token[0] === T_ARRAY)) {
+                if ($token === '[') {
+                    $close = ']';
+                } else {
+                    $open = $next_code_token($index + 1);
+                    if ($open < 0 || $tokens[$open] !== '(') return [false, null];
+                    $index = $open;
+                    $close = ')';
+                }
+                $index++;
+                $result = [];
+                while (true) {
+                    $index = $next_code_token($index);
+                    if ($index < 0) return [false, null];
+                    if ($tokens[$index] === $close) {
+                        $index++;
+                        return [true, $result];
+                    }
+                    if (is_array($tokens[$index]) && $tokens[$index][0] === T_ELLIPSIS) return [false, null];
+                    [$first_ok, $first] = $parse_element($index);
+                    if (!$first_ok) return [false, null];
+                    $index = $next_code_token($index);
+                    if ($index < 0) return [false, null];
+                    if (is_array($tokens[$index]) && $tokens[$index][0] === T_DOUBLE_ARROW) {
+                        if (!is_int($first) && !is_string($first)) return [false, null];
+                        $index++;
+                        [$value_ok, $value] = $parse_element($index);
+                        if (!$value_ok) return [false, null];
+                        $result[$first] = $value;
+                    } else {
+                        $result[] = $first;
+                    }
+                    $index = $next_code_token($index);
+                    if ($index < 0) return [false, null];
+                    if ($tokens[$index] === ',') {
+                        $index++;
+                        continue;
+                    }
+                    if ($tokens[$index] === $close) {
+                        $index++;
+                        return [true, $result];
+                    }
+                    return [false, null];
+                }
+            }
+            if ($token === '-' || $token === '+') {
+                $sign = $token;
+                $index++;
+                [$value_ok, $value] = $parse_value($index);
+                if (!$value_ok || (!is_int($value) && !is_float($value))) return [false, null];
+                return [true, $sign === '-' ? -$value : $value];
+            }
+            if (!is_array($token)) return [false, null];
+            $matched = true;
+            if ($token[0] === T_LNUMBER) {
+                $value = $literal_number($token[1]);
+            } elseif ($token[0] === T_DNUMBER) {
+                $value = (float)str_replace('_', '', $token[1]);
+            } elseif ($token[0] === T_CONSTANT_ENCAPSED_STRING) {
+                $value = $literal_string($token);
+                $matched = $value !== null;
+            } elseif ($token[0] === T_DIR) {
+                $value = dirname($file);
+            } elseif ($token[0] === T_FILE) {
+                $value = $file;
+            } elseif ($token[0] === T_LINE) {
+                $value = (int)$token[2];
+            } elseif ($token[0] === T_STRING) {
+                $lower = strtolower($token[1]);
+                if ($lower === 'true') {
+                    $value = true;
+                } elseif ($lower === 'false') {
+                    $value = false;
+                } elseif ($lower === 'null') {
+                    $value = null;
+                } elseif (array_key_exists($token[1], $constants)) {
+                    $value = $constants[$token[1]];
+                } elseif (defined($token[1])) {
+                    $value = constant($token[1]);
+                } else {
+                    $matched = false;
+                }
+            } else {
+                $matched = false;
+            }
+            if (!$matched) return [false, null];
+            $index++;
+            return [true, $value];
+        };
+        $parse_element = function (int &$index) use ($parse_value, $tokens, $next_code_token): array {
+            [$ok, $value] = $parse_value($index);
+            if (!$ok) return [false, null];
+            while (true) {
+                $dot = $next_code_token($index);
+                if ($dot < 0 || $tokens[$dot] !== '.') break;
+                $index = $dot + 1;
+                [$part_ok, $part] = $parse_value($index);
+                if (!$part_ok) return [false, null];
+                if ((!is_string($value) && !is_int($value) && !is_float($value)) || (!is_string($part) && !is_int($part) && !is_float($part))) return [false, null];
+                $value .= $part;
+            }
+            return [true, $value];
+        };
+        foreach (array_reverse($return_arrays) as $start) {
+            $index = $start;
+            [$ok, $value] = $parse_value($index);
+            if (!$ok || !is_array($value) || !isset($value['id']) || !is_string($value['id'])) continue;
+            $end = $next_code_token($index);
+            if ($end >= 0 && $tokens[$end] !== ';' && !(is_array($tokens[$end]) && $tokens[$end][0] === T_CLOSE_TAG)) continue;
+            return $value;
+        }
+        return null;
+    }
+
     private static function plugin_prune_singlefile_assets(string $id, string $dir, string $code): array
     {
         if (!self::plugin_id_valid($id)) return [];
@@ -2287,18 +2501,14 @@ final class Plugin
                 $synced[$id] = true;
                 continue;
             }
-            if (array_key_exists($file, $GLOBALS['__plugin_raw'] ?? [])) {
-                $synced[$id] = true;
+            if (function_exists('opcache_invalidate')) @opcache_invalidate($file, true);
+            $source = @file_get_contents($file);
+            $parse_error = null;
+            $raw = is_string($source) ? self::plugin_manifest_code_parse($source, $file, $parse_error) : null;
+            if ($raw === null) {
+                $disable($id, $file, is_string($source) ? (string)$parse_error : '插件文件不可读');
                 continue;
             }
-            try {
-                if (function_exists('opcache_invalidate')) @opcache_invalidate($file, true);
-                $raw = include $file;
-            } catch (Throwable $e) {
-                $disable($id, $file, $e->getMessage());
-                continue;
-            }
-            $GLOBALS['__plugin_raw'][$file] = $raw;
             if (!is_array($raw)) {
                 $disable($id, $file, '插件定义格式无效');
                 continue;
