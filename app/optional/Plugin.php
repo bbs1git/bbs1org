@@ -1109,7 +1109,8 @@ final class Plugin
             self::plugin_zip_extract($zip, $temp, false, $id);
             $installed = $temp . '/plugin.php';
             $bundle_code = is_file($installed) && !is_link($installed) ? file_get_contents($installed) : false;
-            if (!is_string($bundle_code) || !hash_equals(hash('sha256', trim($code)), hash('sha256', trim($bundle_code)))) throw new RuntimeException('压缩包内 plugin.php 与插件代码不一致');
+            $normalize = static fn(string $value): string => str_replace(["\r\n", "\r"], "\n", trim($value));
+            if (!is_string($bundle_code) || !hash_equals(hash('sha256', $normalize($code)), hash('sha256', $normalize($bundle_code)))) throw new RuntimeException('压缩包内 plugin.php 与插件代码不一致');
             if (file_put_contents($installed, $code, LOCK_EX) === false) throw new RuntimeException('插件文件写入失败');
             @chmod($installed, 0644);
             return $temp;
