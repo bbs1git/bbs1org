@@ -654,7 +654,147 @@ final class Plugin
         return '';
     }
 
-    public static function plugin_market_install(string $id, int $topic_id, bool $auto_enable = false, string $market_view = 'certified', string $authorization_code = ''): void
+    private static function plugin_manifest_code_asset_types(string $code): ?array
+    {
+        $tokens = token_get_all($code);
+        $count = count($tokens);
+        $next_code_token = static function (int $offset) use ($tokens, $count): int {
+            for ($i = $offset; $i < $count; $i++) {
+                if (!is_array($tokens[$i]) || !in_array($tokens[$i][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) return $i;
+            }
+            return -1;
+        };
+        $literal_value = static function ($token): ?string {
+            if (!is_array($token) || $token[0] !== T_CONSTANT_ENCAPSED_STRING || strlen($token[1]) < 2) return null;
+            $quote = $token[1][0];
+            if ($quote !== "'" && $quote !== '"') return null;
+            $value = substr($token[1], 1, -1);
+            return $quote === "'" ? (string)preg_replace('/\\\\([\\\\\'])/', '$1', $value) : stripcslashes($value);
+        };
+        $return_arrays = [];
+        $brace_depth = 0;
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+            if ($token === '{' || (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
+                $brace_depth++;
+                continue;
+            }
+            if ($token === '}') {
+                $brace_depth = max(0, $brace_depth - 1);
+                continue;
+            }
+            if ($brace_depth !== 0 || !is_array($token) || $token[0] !== T_RETURN) continue;
+            $start = $next_code_token($i + 1);
+            if ($start < 0) continue;
+            if ($tokens[$start] === '[') {
+                $return_arrays[] = $start;
+                continue;
+            }
+            if (is_array($tokens[$start]) && $tokens[$start][0] === T_ARRAY) {
+                $open = $next_code_token($start + 1);
+                if ($open >= 0 && $tokens[$open] === '(') $return_arrays[] = $open;
+            }
+        }
+        foreach (array_reverse($return_arrays) as $start) {
+            $depth = 1;
+            $is_manifest = false;
+            $assets_found = false;
+            $assets_known = true;
+            $types = [];
+            for ($i = $start + 1; $i < $count && $depth > 0; $i++) {
+                $token = $tokens[$i];
+                if (in_array($token, ['[', '(', '{'], true) || (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
+                    $depth++;
+                    continue;
+                }
+                if (in_array($token, [']', ')', '}'], true)) {
+                    $depth--;
+                    continue;
+                }
+                if ($depth !== 1 || ($key = $literal_value($token)) === null) continue;
+                $arrow = $next_code_token($i + 1);
+                if ($arrow < 0 || !is_array($tokens[$arrow]) || $tokens[$arrow][0] !== T_DOUBLE_ARROW) continue;
+                if ($key === 'id') $is_manifest = true;
+                if ($key !== 'assets') continue;
+                $assets_found = true;
+                $assets_known = false;
+                $types = [];
+                $value = $next_code_token($arrow + 1);
+                if ($value < 0) continue;
+                if ($tokens[$value] === '[') {
+                    $open = $value;
+                } elseif (is_array($tokens[$value]) && $tokens[$value][0] === T_ARRAY) {
+                    $open = $next_code_token($value + 1);
+                    if ($open < 0 || $tokens[$open] !== '(') continue;
+                } else {
+                    continue;
+                }
+                $assets_known = true;
+                $inner_depth = 1;
+                for ($j = $open + 1; $j < $count && $inner_depth > 0; $j++) {
+                    $item = $tokens[$j];
+                    if (in_array($item, ['[', '(', '{'], true) || (is_array($item) && in_array($item[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
+                        $inner_depth++;
+                        continue;
+                    }
+                    if (in_array($item, [']', ')', '}'], true)) {
+                        $inner_depth--;
+                        continue;
+                    }
+                    if ($inner_depth !== 1) continue;
+                    if (is_array($item) && $item[0] === T_ELLIPSIS) {
+                        $assets_known = false;
+                        break;
+                    }
+                    $type = $literal_value($item);
+                    if ($type === null || ($type !== 'css' && $type !== 'js')) continue;
+                    $type_arrow = $next_code_token($j + 1);
+                    if ($type_arrow >= 0 && is_array($tokens[$type_arrow]) && $tokens[$type_arrow][0] === T_DOUBLE_ARROW) $types[$type] = true;
+                }
+            }
+            if (!$is_manifest) continue;
+            if (!$assets_found) return [];
+            return $assets_known ? $types : null;
+        }
+        return null;
+    }
+
+    private static function plugin_prune_singlefile_assets(string $id, string $dir, string $code): array
+    {
+        if (!self::plugin_id_valid($id)) return [];
+        $base = rtrim(str_replace('\\', '/', PLUGIN_DIR), '/');
+        $dir = rtrim(str_replace('\\', '/', $dir), '/');
+        if ($dir !== $base . '/' . $id || is_link($dir)) return [];
+        $keep = self::plugin_manifest_code_asset_types($code);
+        if ($keep === null) return [];
+        $backup_root = DATA_DIR . '/plugin-backups';
+        $removed = [];
+        foreach (['css', 'js'] as $type) {
+            if (isset($keep[$type])) continue;
+            $file = $dir . '/plugin.' . $type;
+            if (is_link($file) || !is_file($file)) continue;
+            if (!is_dir($backup_root) && !@mkdir($backup_root, 0755, true) && !is_dir($backup_root)) {
+                debug_log_write('插件旧资源备份目录不可写，已保留：' . $file);
+                continue;
+            }
+            $backup = $backup_root . '/' . $id . '-' . date('YmdHis') . '-' . bin2hex(random_bytes(4)) . '-plugin.' . $type;
+            $source_hash = @hash_file('sha256', $file);
+            if (!@copy($file, $backup) || $source_hash === false || !hash_equals((string)$source_hash, (string)@hash_file('sha256', $backup))) {
+                @unlink($backup);
+                debug_log_write('插件旧资源备份失败，已保留：' . $file);
+                continue;
+            }
+            if (@unlink($file)) {
+                $removed[] = 'plugin.' . $type;
+            } else {
+                @unlink($backup);
+                debug_log_write('插件旧资源清理失败：' . $file);
+            }
+        }
+        return $removed;
+    }
+
+    public static function plugin_market_install(string $id, int $topic_id, bool $auto_enable = false, string $market_view = 'certified', string $authorization_code = ''): array
     {
         if (!self::plugin_id_valid($id)) err('插件不存在');
         if ($id === 'plugin_market') err('该插件 ID 为系统保留');
@@ -672,6 +812,7 @@ final class Plugin
         $file = $dir . '/plugin.php';
         $plugin_file_loaded = array_key_exists($file, $GLOBALS['__plugin_raw'] ?? []);
         $pack = is_array($item['resource_pack'] ?? null) ? $item['resource_pack'] : null;
+        $pruned = [];
         if ($pack !== null) {
             $source = self::plugin_market_bundle_prepare($id, $pack, $code);
             try {
@@ -696,6 +837,7 @@ final class Plugin
                 @unlink($tmp);
                 err('插件安装失败');
             }
+            $pruned = self::plugin_prune_singlefile_assets($id, $dir, $code);
         }
         if (function_exists('opcache_invalidate')) @opcache_invalidate($file, true);
         $target_enabled = $auto_enable ? 1 : 0;
@@ -708,13 +850,14 @@ final class Plugin
             'plugin_force_sync' => self::plugin_force_sync_mark($id),
         ]);
         self::plugin_registry_flush();
-        if (!$auto_enable) return;
-        if ($plugin_file_loaded) return;
+        if (!$auto_enable) return $pruned;
+        if ($plugin_file_loaded) return $pruned;
         self::plugin_registry_sync([$id], true);
         self::plugin_force_sync_clear($id);
         self::plugin_set_enabled($id, true, true);
         self::plugin_assets_rebuild([$id]);
         save_settings_values(['plugin_sync_pending' => '0']);
+        return $pruned;
     }
 
     private static function plugin_market_bundle_prepare(string $id, array $pack, string $code): string
@@ -791,8 +934,9 @@ final class Plugin
                 json_response(['ok' => 1, 'modal' => ['title' => '填写授权码', 'html' => $form]]);
             }
         }
-        self::plugin_market_install($plugin_id, $topic_id, $auto_enable, $market_view, $authorization_code);
+        $pruned = self::plugin_market_install($plugin_id, $topic_id, $auto_enable, $market_view, $authorization_code);
         $message = $auto_enable ? '插件已安装或更新并启用。' : '插件已安装或更新，已停用。';
+        if ($pruned) $message .= '已备份并清理旧资源 ' . implode('、', $pruned) . '；如插件仍需这些文件，请上传完整 ZIP。';
         if (ajax_request()) {
             $card = '';
             $market = self::plugin_market_fetch(false, false, '', 0, $market_view);
@@ -2227,6 +2371,7 @@ final class Plugin
         } elseif ($plugin_action === 'upload') {
             $plugin = self::plugin_upload((array)($_FILES['plugin_file'] ?? []));
             $uploaded_id = (string)$plugin['id'];
+            $pruned = array_values(array_filter((array)($plugin['pruned'] ?? []), 'is_string'));
             $enable_token = hash_hmac('sha256', 'plugin-upload-enable|' . $uploaded_id, csrf_token());
             $redirect_url = admin_url([
                 'tab' => 'plugins',
@@ -2235,6 +2380,7 @@ final class Plugin
                 'enable_token' => $enable_token,
             ]);
             $message = '插件 ' . $uploaded_id . ' 已上传，正在同步并启用';
+            if ($pruned) $message .= '；已备份并清理旧资源 ' . implode('、', $pruned) . '，如插件仍需这些文件请改用 ZIP 上传完整包';
             $redirect_after_response = true;
         } elseif ($plugin_action === 'enable') {
             self::plugin_set_enabled($plugin_id, true);
@@ -2380,7 +2526,10 @@ final class Plugin
         }
         @chmod($target, 0644);
         if (function_exists('opcache_invalidate')) @opcache_invalidate($target, true);
-        return self::plugin_upload_commit($id);
+        $pruned = self::plugin_prune_singlefile_assets($id, $dir, $code);
+        $result = self::plugin_upload_commit($id);
+        $result['pruned'] = $pruned;
+        return $result;
     }
 
     private static function plugin_upload_zip(string $upload_file): array
