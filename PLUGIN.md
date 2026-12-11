@@ -401,4 +401,4 @@ $js = \app\optional\Plugin::plugin_assets_html('js');
 完成后升 version，跑 php -l 和 git diff --check，按 §10 自检。
 ```
 
-**官方资源**：[源码下载](https://bbs1.org/plugin_market_source?path=bbs1org.zip&download=1) · [安装方法](https://bbs1.org/topic/21) · [推荐插件专辑](https://bbs1.org/topic_collection/1) · [图文教程](https://bbs1.org/topic/365)
+**源码**：https://github.com/bbs1git/bbs1org
