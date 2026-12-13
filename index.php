@@ -2078,33 +2078,38 @@ function topic_list_row(array $t, string $sort, int $page = 1, int $page_size = 
         if (is_array($filtered) && is_array($filtered['row'] ?? null)) $t = $filtered['row'];
     }
     $time = (int)($t['time'] ?? ($sort === 'post' ? $t['created_at'] : ($t['last_reply_at'] ?: $t['created_at'])));
-    if (!empty($t['reply_only'])) {
-        $reply_excerpt = trim((string)($t['my_reply_excerpt'] ?? ''));
-        $reply_excerpt_html = $reply_excerpt !== '' ? '<div class="profile-reply-excerpt">' . h($reply_excerpt) . '</div>' : '';
-        $user_link = '<a href="' . h(route_url('user', ['id' => (int)$t['user_id']])) . '">' . svg_icon('user') . h($t['username']) . '</a>';
-        $html = '<li class="post-item" data-slot="topic.after_render"><div class="post-avatar">' . avatar_link_tag((int)$t['user_id'], (string)$t['username'], (string)($t['avatar_style'] ?? ''), '', (string)($t['avatar_seed'] ?? '')) . '</div><div class="post-body">' . $reply_excerpt_html . '<div class="post-meta"><span>' . $user_link . '</span><span>' . human_time($time) . '</span></div></div></li>';
-        return isset($hooks['topic.after_render']) ? (string)hook('topic.after_render', $html, ['row' => $t] + $row_ctx) : $html;
-    }
-    $forum = $t['forum'] ?? ['id' => (int)$t['forum_id'], 'name' => ''];
-    $has_forum = (int)($forum['id'] ?? 0) > 0 && trim((string)($forum['name'] ?? '')) !== '';
-    $user_link = '<a href="' . h(route_url('user', ['id' => (int)$t['user_id']])) . '">' . svg_icon('user') . h($t['username']) . '</a>';
-    $forum_url = $has_forum ? h(route_url('forum', ['id' => (int)$forum['id']])) : '';
-    $forum_link = $has_forum ? '<a href="' . $forum_url . '">' . h($forum['name']) . '</a>' : '';
-    $last_reply_username = (string)($t['last_reply_username'] ?? '');
-    $last_reply_user = $last_reply_username !== '' ? '<span>' . svg_icon('user') . h($last_reply_username) . '</span>' : '';
+    $meta = '<span><a href="' . h(route_url('user', ['id' => (int)$t['user_id']])) . '">' . svg_icon('user') . h($t['username']) . '</a></span>';
     $time_meta = '<span>' . human_time($time) . '</span>';
-    $forum_meta = $has_forum ? '<span class="post-forum-meta">' . svg_icon('forum') . $forum_link . '</span>' : '';
-    $meta = '<span>' . $user_link . '</span>' . ($sort === 'post' ? $time_meta : '') . $forum_meta . '<span>' . svg_icon('reply') . (int)$t['reply_count'] . '</span>' . $last_reply_user . ($sort === 'post' ? '' : $time_meta);
-    $pages = topic_page_links((int)$t['id'], (int)$t['reply_count']);
-    $reply_id = (int)($t['my_reply_id'] ?? 0);
-    $topic_url = route_url('topic', ['id' => (int)$t['id'], 'replyid' => $reply_id > 0 ? $reply_id : null]);
     $reply_excerpt = trim((string)($t['my_reply_excerpt'] ?? ''));
     $reply_excerpt_html = $reply_excerpt !== '' ? '<div class="profile-reply-excerpt">' . h($reply_excerpt) . '</div>' : '';
-    $badges = ((int)($t['is_pinned'] ?? 0) ? '<span class="topic-badge pinned">置顶</span>' : '');
-    $style = (string)($t['highlight_style'] ?? '') !== '' ? ' style="' . h((string)$t['highlight_style']) . '"' : '';
-    $title_suffix = isset($hooks['topic.title_suffix']) ? (string)hook('topic.title_suffix', '', ['row' => $t] + $row_ctx) : '';
-    $forum_badge = $has_forum ? '<a class="post-tag post-forum-badge" href="' . $forum_url . '">' . h($forum['name']) . '</a>' : '';
-    $html = '<li class="post-item' . ((int)($t['is_pinned'] ?? 0) ? ' topic-pinned' : '') . '" data-slot="topic.after_render"><div class="post-avatar">' . avatar_link_tag((int)$t['user_id'], (string)$t['username'], (string)($t['avatar_style'] ?? ''), '', (string)($t['avatar_seed'] ?? '')) . '</div><div class="post-body"><div class="post-title-row" data-slot="topic.title_suffix">' . $badges . '<a class="post-title" href="' . h($topic_url) . '"' . $style . '>' . h($t['title']) . '</a>' . $title_suffix . $pages . '</div>' . $reply_excerpt_html . '<div class="post-meta">' . $meta . '</div></div>' . $forum_badge . '</li>';
+    $title_html = $forum_badge = '';
+    $pinned = false;
+    if (!empty($t['reply_only'])) {
+        $meta .= $time_meta;
+    } else {
+        if ($sort === 'post') $meta .= $time_meta;
+        $forum = $t['forum'] ?? [];
+        if ((int)($forum['id'] ?? 0) > 0 && trim((string)($forum['name'] ?? '')) !== '') {
+            $forum_url = h(route_url('forum', ['id' => (int)$forum['id']]));
+            $forum_name = h($forum['name']);
+            $meta .= '<span class="post-forum-meta">' . svg_icon('forum') . '<a href="' . $forum_url . '">' . $forum_name . '</a></span>';
+            $forum_badge = '<a class="post-tag post-forum-badge" href="' . $forum_url . '">' . $forum_name . '</a>';
+        }
+        $meta .= '<span>' . svg_icon('reply') . (int)$t['reply_count'] . '</span>';
+        $last_reply_username = (string)($t['last_reply_username'] ?? '');
+        if ($last_reply_username !== '') $meta .= '<span>' . svg_icon('user') . h($last_reply_username) . '</span>';
+        if ($sort !== 'post') $meta .= $time_meta;
+        $pages = topic_page_links((int)$t['id'], (int)$t['reply_count']);
+        $reply_id = (int)($t['my_reply_id'] ?? 0);
+        $topic_url = route_url('topic', ['id' => (int)$t['id'], 'replyid' => $reply_id > 0 ? $reply_id : null]);
+        $pinned = (int)($t['is_pinned'] ?? 0) !== 0;
+        $badges = $pinned ? '<span class="topic-badge pinned">置顶</span>' : '';
+        $style = (string)($t['highlight_style'] ?? '') !== '' ? ' style="' . h((string)$t['highlight_style']) . '"' : '';
+        $title_suffix = isset($hooks['topic.title_suffix']) ? (string)hook('topic.title_suffix', '', ['row' => $t] + $row_ctx) : '';
+        $title_html = '<div class="post-title-row" data-slot="topic.title_suffix">' . $badges . '<a class="post-title" href="' . h($topic_url) . '"' . $style . '>' . h($t['title']) . '</a>' . $title_suffix . $pages . '</div>';
+    }
+    $avatar = avatar_link_tag((int)$t['user_id'], (string)$t['username'], (string)($t['avatar_style'] ?? ''), '', (string)($t['avatar_seed'] ?? ''));
+    $html = '<li class="post-item' . ($pinned ? ' topic-pinned' : '') . '" data-slot="topic.after_render"><div class="post-avatar">' . $avatar . '</div><div class="post-body">' . $title_html . $reply_excerpt_html . '<div class="post-meta">' . $meta . '</div></div>' . $forum_badge . '</li>';
     return isset($hooks['topic.after_render']) ? (string)hook('topic.after_render', $html, ['row' => $t] + $row_ctx) : $html;
 }
 function topic_list_rows_register(array $rows): void
@@ -2926,6 +2931,14 @@ function user_page(): void
     if ($tab === 'notify') user_notify_page();
     else topic_index_page(null, $user);
 }
+function content_page_sql(string $table, string $columns, string $filter, string $order, int $offset, bool $allow_deep = true): string
+{
+    $window = "FROM $table $filter ORDER BY $order LIMIT ? OFFSET ?";
+    if (!$allow_deep || $offset < 1000) return "SELECT $columns $window";
+    if (db_driver() !== 'mysql') return "SELECT $columns FROM $table WHERE id IN (SELECT id $window) ORDER BY $order";
+    if ($columns === '*') $columns = "$table.*";
+    return "SELECT $columns FROM (SELECT id AS page_id $window) AS picked JOIN $table ON $table.id=picked.page_id ORDER BY $order";
+}
 function topic_index_sort(bool $profile): string
 {
     if ($profile) return 'post';
@@ -3009,13 +3022,8 @@ function topic_index_data(int $fid, ?array $user, string $profile_tab, string $q
         $index_hint = db_driver() === 'mysql' && $query === '' && !$fid && !$profile_uid && $extra_order === '' ? ' FORCE INDEX (' . ($sort === 'post' ? 'idx_topics_created' : 'idx_topics_last_reply') . ')' : '';
         $query_size = $query !== '' ? $size + 1 : $size;
         $columns = topic_list_select_columns();
-        $window = "FROM app_topics$index_hint $where ORDER BY $order LIMIT ? OFFSET ?";
-        $sql = "SELECT $columns $window";
-        if ($offset >= 1000 && $query === '' && $extra_where === '' && $extra_order === '') {
-            $sql = db_driver() === 'mysql'
-                ? "SELECT $columns FROM (SELECT id AS page_id $window) AS picked JOIN app_topics ON app_topics.id=picked.page_id ORDER BY $order"
-                : "SELECT $columns FROM app_topics WHERE id IN (SELECT id $window) ORDER BY $order";
-        }
+        $allow_deep = $query === '' && $extra_where === '' && $extra_order === '';
+        $sql = content_page_sql('app_topics', $columns, "$index_hint $where", $order, $offset, $allow_deep);
         $rows = q($sql, [...$params, $query_size, $offset])->fetchAll();
         if ($query !== '') {
             $simple_pagination = true;
@@ -3179,13 +3187,7 @@ function topic_page_replies(array $topic, int $page, int $size, int $offset, boo
         return is_array($loaded) ? $loaded : $data;
     }
     $order = $reply_desc ? 'created_at DESC,id DESC' : 'created_at,id';
-    $window = "FROM app_replies WHERE topic_id=? ORDER BY $order LIMIT ? OFFSET ?";
-    $sql = "SELECT * $window";
-    if ($offset >= 1000) {
-        $sql = db_driver() === 'mysql'
-            ? "SELECT app_replies.* FROM (SELECT id AS page_id $window) AS picked JOIN app_replies ON app_replies.id=picked.page_id ORDER BY $order"
-            : "SELECT * FROM app_replies WHERE id IN (SELECT id $window) ORDER BY $order";
-    }
+    $sql = content_page_sql('app_replies', '*', 'WHERE topic_id=?', $order, $offset);
     $replies = q($sql, [(int)$topic['id'], $size, $offset])->fetchAll();
     $posts = attach_users(array_merge([$topic], $replies));
     $topic = array_shift($posts);
