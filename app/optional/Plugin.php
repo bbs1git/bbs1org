@@ -128,8 +128,7 @@ final class Plugin
     public static function plugin_load(array $plugin): void
     {
         $file = (string)($plugin['file'] ?? '');
-        if ($file === '' || !is_file($file)) return;
-        if (array_key_exists($file, $GLOBALS['__plugin_raw'] ?? [])) return;
+        if ($file === '' || array_key_exists($file, $GLOBALS['__plugin_raw'] ?? []) || !is_file($file)) return;
         $GLOBALS['__plugin_raw'][$file] = include $file;
     }
 
@@ -378,7 +377,7 @@ final class Plugin
         foreach ($value['rows'] as $row) {
             $id = is_array($row) ? (int)($row['id'] ?? 0) : 0;
             if ($id <= 0) continue;
-            $snapshot[$id] = array_intersect_key($row, array_flip(['id', 'topic_id', 'forum_id']));
+            $snapshot[$id] = array_intersect_key($row, ['id' => true, 'topic_id' => true, 'forum_id' => true]);
         }
         return $snapshot;
     }
@@ -389,7 +388,7 @@ final class Plugin
         foreach ($value['rows'] as $i => $row) {
             $id = is_array($row) ? (int)($row['id'] ?? 0) : 0;
             if ($id <= 0 || !isset($snapshot[$id])) continue;
-            $value['rows'][$i] = $row + $snapshot[$id];
+            if (array_diff_key($snapshot[$id], $row)) $value['rows'][$i] = $row + $snapshot[$id];
         }
         return $value;
     }

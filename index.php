@@ -92,6 +92,7 @@ function app_db_connect(array $config): PDO
     ]);
     if ($driver === 'sqlite') {
         foreach (['PRAGMA journal_mode=WAL', 'PRAGMA synchronous=NORMAL', 'PRAGMA temp_store=MEMORY', 'PRAGMA busy_timeout=5000', 'PRAGMA foreign_keys=ON'] as $sql) $db->exec($sql);
+        if (PHP_INT_SIZE >= 8) $db->exec('PRAGMA mmap_size=134217728');
     } elseif ($driver === 'mysql') {
         $db->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
     } else {
@@ -499,12 +500,12 @@ function default_settings(): array
 }
 function settings_cache(): array
 {
-    return $GLOBALS['__settings_cache'] ??= array_merge(default_settings(), array_column(q("SELECT name,value FROM app_settings")->fetchAll(), 'value', 'name'));
+    return $GLOBALS['__settings_cache'] ??= q('SELECT name,value FROM app_settings')->fetchAll(PDO::FETCH_KEY_PAIR) + default_settings();
 }
 function setting(string $key, string $default = ''): string
 {
-    $settings = settings_cache();
-    return (string)($settings[$key] ?? $default);
+    if (!isset($GLOBALS['__settings_cache'])) settings_cache();
+    return (string)($GLOBALS['__settings_cache'][$key] ?? $default);
 }
 function length_limit(string $type, string $bound): int
 {
@@ -726,11 +727,13 @@ function require_writable_dir(string $dir, string $message): void
 function hook_registry(): array
 {
     if (is_array($GLOBALS['__hook_registry'] ?? null)) return $GLOBALS['__hook_registry'];
+    $plugins = Plugin::plugins();
+    if (!$plugins) return $GLOBALS['__hook_registry'] = [];
     $definitions = Plugin::plugin_entry_definitions();
     $entry_by_hook = [];
     foreach ($definitions as $entry => $definition) $entry_by_hook[(string)$definition['hook']] = $entry;
     $registry = [];
-    foreach (Plugin::plugins() as $plugin) {
+    foreach ($plugins as $plugin) {
         if (!Plugin::plugin_enabled($plugin)) continue;
         foreach ($plugin['hooks'] as $name => $fn) {
             $entry = $entry_by_hook[$name] ?? null;
@@ -756,9 +759,8 @@ function hook(string $name, mixed $value = null, array $ctx = []): mixed
     $entries = $registry[$name] ?? null;
     if (!$entries) return $value;
     if ($name === 'topic.index_data.loaded') topic_list_rows_mark($value);
-    $stack = $GLOBALS['__hook_ctx_stack'] ?? [];
-    $previous = $stack[$name] ?? null;
-    $ctx = Plugin::hook_ctx_prepare($name, $ctx, $stack);
+    $previous = $GLOBALS['__hook_ctx_stack'][$name] ?? null;
+    $ctx = Plugin::hook_ctx_prepare($name, $ctx, $GLOBALS['__hook_ctx_stack'] ?? []);
     $GLOBALS['__hook_ctx_stack'][$name] = $ctx;
     $identity = in_array($name, ['topic.index_data.loaded', 'topic.replies_data.loaded'], true) ? Plugin::hook_rows_snapshot($value) : [];
     try {
@@ -770,7 +772,7 @@ function hook(string $name, mixed $value = null, array $ctx = []): mixed
                 continue;
             }
             $next = Plugin::plugin_call($plugin, fn(): mixed => Plugin::plugin_callback_exists($fn) ? $fn($value, $ctx) : null);
-            if ($next !== null) $value = Plugin::hook_rows_restore($next, $identity);
+            if ($next !== null) $value = $identity ? Plugin::hook_rows_restore($next, $identity) : $next;
         }
     } finally {
         if ($previous === null) unset($GLOBALS['__hook_ctx_stack'][$name]);
@@ -1763,11 +1765,12 @@ function avatar_link_tag(int $uid, string $name, string $style = '', string $cla
 }
 function app_url(string $path = ''): string
 {
-    $path = ltrim($path, '/');
-    $dir = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/index.php'))), '/');
-    $base = ($dir === '' || $dir === '.') ? '' : $dir;
-    if ($path === '') return $base === '' ? '/' : $base . '/';
-    return $base . '/' . $path;
+    static $base;
+    if ($base === null) {
+        $dir = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/index.php'))), '/');
+        $base = $dir === '.' ? '/' : $dir . '/';
+    }
+    return $base . ltrim($path, '/');
 }
 function append_url_query(string $url, array $params): string
 {
@@ -2050,9 +2053,10 @@ function topic_list_rows_for_replies(array $reply_rows): array
 }
 function topic_list_row(array $t, string $sort, int $page = 1, int $page_size = 0): string
 {
-    topic_list_preload_flush();
+    if (!empty($GLOBALS['__topic_list_rows'])) topic_list_preload_flush();
+    $hooks = $GLOBALS['__hook_registry'] ?? hook_registry();
     $page = max(1, $page);
-    $row_ctx = [
+    $row_ctx = isset($hooks['topic.before_render']) || isset($hooks['topic.title_suffix']) || isset($hooks['topic.after_render']) ? [
         'topic_id' => (int)($t['id'] ?? 0),
         'reply_id' => 0,
         'floor' => 0,
@@ -2063,21 +2067,24 @@ function topic_list_row(array $t, string $sort, int $page = 1, int $page_size = 
         'is_first_page' => $page === 1,
         'list' => true,
         'sort' => $sort,
-    ];
-    $filtered = hook('topic.before_render', ['row' => $t], $row_ctx);
-    if (is_array($filtered) && isset($filtered['row']) && is_array($filtered['row'])) $t = $filtered['row'];
+    ] : [];
+    if (isset($hooks['topic.before_render'])) {
+        $filtered = hook('topic.before_render', ['row' => $t], $row_ctx);
+        if (is_array($filtered) && is_array($filtered['row'] ?? null)) $t = $filtered['row'];
+    }
     $time = (int)($t['time'] ?? ($sort === 'post' ? $t['created_at'] : ($t['last_reply_at'] ?: $t['created_at'])));
     if (!empty($t['reply_only'])) {
         $reply_excerpt = trim((string)($t['my_reply_excerpt'] ?? ''));
         $reply_excerpt_html = $reply_excerpt !== '' ? '<div class="profile-reply-excerpt">' . h($reply_excerpt) . '</div>' : '';
         $user_link = '<a href="' . h(route_url('user', ['id' => (int)$t['user_id']])) . '">' . svg_icon('user') . h($t['username']) . '</a>';
         $html = '<li class="post-item" data-slot="topic.after_render"><div class="post-avatar">' . avatar_link_tag((int)$t['user_id'], (string)$t['username'], (string)($t['avatar_style'] ?? ''), '', (string)($t['avatar_seed'] ?? '')) . '</div><div class="post-body">' . $reply_excerpt_html . '<div class="post-meta"><span>' . $user_link . '</span><span>' . human_time($time) . '</span></div></div></li>';
-        return (string)hook('topic.after_render', $html, ['row' => $t] + $row_ctx);
+        return isset($hooks['topic.after_render']) ? (string)hook('topic.after_render', $html, ['row' => $t] + $row_ctx) : $html;
     }
     $forum = $t['forum'] ?? ['id' => (int)$t['forum_id'], 'name' => ''];
     $has_forum = (int)($forum['id'] ?? 0) > 0 && trim((string)($forum['name'] ?? '')) !== '';
     $user_link = '<a href="' . h(route_url('user', ['id' => (int)$t['user_id']])) . '">' . svg_icon('user') . h($t['username']) . '</a>';
-    $forum_link = $has_forum ? '<a href="' . h(route_url('forum', ['id' => (int)$forum['id']])) . '">' . h($forum['name']) . '</a>' : '';
+    $forum_url = $has_forum ? h(route_url('forum', ['id' => (int)$forum['id']])) : '';
+    $forum_link = $has_forum ? '<a href="' . $forum_url . '">' . h($forum['name']) . '</a>' : '';
     $last_reply_username = (string)($t['last_reply_username'] ?? '');
     $last_reply_user = $last_reply_username !== '' ? '<span>' . svg_icon('user') . h($last_reply_username) . '</span>' : '';
     $time_meta = '<span>' . human_time($time) . '</span>';
@@ -2090,14 +2097,14 @@ function topic_list_row(array $t, string $sort, int $page = 1, int $page_size = 
     $reply_excerpt_html = $reply_excerpt !== '' ? '<div class="profile-reply-excerpt">' . h($reply_excerpt) . '</div>' : '';
     $badges = ((int)($t['is_pinned'] ?? 0) ? '<span class="topic-badge pinned">置顶</span>' : '');
     $style = (string)($t['highlight_style'] ?? '') !== '' ? ' style="' . h((string)$t['highlight_style']) . '"' : '';
-    $title_suffix = (string)hook('topic.title_suffix', '', ['row' => $t] + $row_ctx);
-    $forum_badge = $has_forum ? '<a class="post-tag post-forum-badge" href="' . h(route_url('forum', ['id' => (int)$forum['id']])) . '">' . h($forum['name']) . '</a>' : '';
+    $title_suffix = isset($hooks['topic.title_suffix']) ? (string)hook('topic.title_suffix', '', ['row' => $t] + $row_ctx) : '';
+    $forum_badge = $has_forum ? '<a class="post-tag post-forum-badge" href="' . $forum_url . '">' . h($forum['name']) . '</a>' : '';
     $html = '<li class="post-item' . ((int)($t['is_pinned'] ?? 0) ? ' topic-pinned' : '') . '" data-slot="topic.after_render"><div class="post-avatar">' . avatar_link_tag((int)$t['user_id'], (string)$t['username'], (string)($t['avatar_style'] ?? ''), '', (string)($t['avatar_seed'] ?? '')) . '</div><div class="post-body"><div class="post-title-row" data-slot="topic.title_suffix">' . $badges . '<a class="post-title" href="' . h($topic_url) . '"' . $style . '>' . h($t['title']) . '</a>' . $title_suffix . $pages . '</div>' . $reply_excerpt_html . '<div class="post-meta">' . $meta . '</div></div>' . $forum_badge . '</li>';
-    return (string)hook('topic.after_render', $html, ['row' => $t, 'list' => true, 'sort' => $sort] + $row_ctx);
+    return isset($hooks['topic.after_render']) ? (string)hook('topic.after_render', $html, ['row' => $t] + $row_ctx) : $html;
 }
 function topic_list_rows_register(array $rows): void
 {
-    if (!$rows) return;
+    if (!$rows || empty(hook_registry()['topic.index_data.loaded'])) return;
     $batch = (int)($GLOBALS['__topic_list_batch'] ?? 0);
     if (!isset($GLOBALS['__topic_list_rows'])) $GLOBALS['__topic_list_rows'] = [];
     foreach ($rows as $row) {
@@ -2962,14 +2969,22 @@ function topic_index_data(int $fid, ?array $user, string $profile_tab, string $q
         }
         $extra_where = trim((string)hook('topic.index_data.where', '', $ctx));
         if ($extra_where !== '') $where = ($where === '' ? 'WHERE ' : $where . ' AND ') . '(' . $extra_where . ')';
-        $site_stats = hook('site_stats.data', null);
-        $total = $query !== '' ? 0 : (($fid || $profile_uid || $extra_where !== '') ? (int)val("SELECT COUNT(*) FROM app_topics $where", $params) : (is_array($site_stats) && array_key_exists('topics', $site_stats) ? (int)$site_stats['topics'] : (int)val('SELECT COUNT(*) FROM app_topics')));
+        $site_stats = $query === '' && $where === '' ? hook('site_stats.data', null) : null;
+        $total = $query !== '' ? 0 : (is_array($site_stats) && array_key_exists('topics', $site_stats) ? (int)$site_stats['topics'] : (int)val("SELECT COUNT(*) FROM app_topics $where", $params));
         $order = $sort === 'post' ? 'created_at DESC,id DESC' : 'last_reply_at DESC,id DESC';
         $extra_order = trim((string)hook('topic.index_data.order', '', $ctx));
         if ($extra_order !== '') $order = $extra_order . ', ' . $order;
         $index_hint = db_driver() === 'mysql' && $query === '' && !$fid && !$profile_uid && $extra_order === '' ? ' FORCE INDEX (' . ($sort === 'post' ? 'idx_topics_created' : 'idx_topics_last_reply') . ')' : '';
         $query_size = $query !== '' ? $size + 1 : $size;
-        $rows = q("SELECT " . topic_list_select_columns() . " FROM app_topics$index_hint $where ORDER BY $order LIMIT ? OFFSET ?", array_merge($params, [$query_size, $offset]))->fetchAll();
+        $columns = topic_list_select_columns();
+        $window = "FROM app_topics$index_hint $where ORDER BY $order LIMIT ? OFFSET ?";
+        $sql = "SELECT $columns $window";
+        if ($offset >= 1000 && $query === '' && $extra_where === '' && $extra_order === '') {
+            $sql = db_driver() === 'mysql'
+                ? "SELECT $columns FROM (SELECT id AS page_id $window) AS picked JOIN app_topics ON app_topics.id=picked.page_id ORDER BY $order"
+                : "SELECT $columns FROM app_topics WHERE id IN (SELECT id $window) ORDER BY $order";
+        }
+        $rows = q($sql, [...$params, $query_size, $offset])->fetchAll();
         if ($query !== '') {
             $simple_pagination = true;
             $has_next_page = count($rows) > $size;
@@ -2977,7 +2992,8 @@ function topic_index_data(int $fid, ?array $user, string $profile_tab, string $q
         }
         $pinned_ids = (!$profile_uid && !$fid && $query === '' && $page === 1) ? pinned_topic_ids() : [];
         if ($pinned_ids) {
-            $pinned_rows = rows_by_ids('app_topics', $pinned_ids, topic_list_select_columns());
+            $pinned_rows = array_intersect_key(array_column($rows, null, 'id'), array_flip($pinned_ids));
+            $pinned_rows += rows_by_ids('app_topics', array_diff($pinned_ids, array_keys($pinned_rows)), $columns);
             $ordered = [];
             foreach ($pinned_ids as $pinned_id) {
                 if (isset($pinned_rows[$pinned_id])) $ordered[] = $pinned_rows[$pinned_id] + ['is_pinned' => 1];
