@@ -426,16 +426,13 @@ function rows_by_ids(string $table, array $ids, string $cols = '*'): array
 {
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
     if (!$ids) return [];
-    if (in_array($table, ['app_users', 'app_topics', 'app_replies'], true) && count($ids) === 1) {
+    if ($cols === '*' && count($ids) === 1 && in_array($table, ['app_users', 'app_topics', 'app_replies'], true)) {
         $row = row($table, 'id', $ids[0]);
         if (!$row) return [];
         return [$ids[0] => $row];
     }
     $marks = sql_marks(count($ids));
-    $rows = q("SELECT $cols FROM $table WHERE id IN ($marks)", $ids)->fetchAll();
-    $map = [];
-    foreach ($rows as $row) $map[(int)$row['id']] = $row;
-    return $map;
+    return array_column(q("SELECT $cols FROM $table WHERE id IN ($marks)", $ids)->fetchAll(), null, 'id');
 }
 function user_summary_defaults(string $username = ''): array
 {
@@ -1000,20 +997,16 @@ function user_points_set(int $user_id, int $points, string $reason = '系统调�
 }
 function create_mention_notifications(int $topic_id, int $reply_id, string $body, int $sender_id): void
 {
-    $topic = row('app_topics', 'id', $topic_id);
-    if (!$topic) return;
+    if (!str_contains($body, '@')) return;
     $usernames = notification_targets($body);
-    $targets = [];
-    if ($usernames) {
-        $marks = sql_marks(count($usernames));
-        $users = q("SELECT id FROM app_users WHERE username IN ($marks)", $usernames)->fetchAll();
-        foreach ($users as $user) $targets[(int)$user['id']] = true;
-    }
-    unset($targets[$sender_id]);
-    $excerpt = notification_excerpt($body);
-    foreach (array_keys($targets) as $uid) {
-        create_notification((int)$uid, $sender_id, 'mention', '在主题《' . (string)$topic['title'] . '》中提到你：' . $excerpt, $topic_id, $reply_id);
-    }
+    if (!$usernames) return;
+    $marks = sql_marks(count($usernames));
+    $targets = q("SELECT id FROM app_users WHERE username IN ($marks) AND id<>?", [...$usernames, $sender_id])->fetchAll(PDO::FETCH_COLUMN);
+    if (!$targets) return;
+    $title = val('SELECT title FROM app_topics WHERE id=?', [$topic_id]);
+    if ($title === false) return;
+    $content = '在主题《' . $title . '》中提到你：' . notification_excerpt($body);
+    foreach ($targets as $uid) create_notification((int)$uid, $sender_id, 'mention', $content, $topic_id, $reply_id);
 }
 function create_topic_notifications(int $topic_id, string $body, int $sender_id): void
 {
@@ -2663,7 +2656,6 @@ function save_reply(): array
         fire('reply.after_save', ['id' => (int)$r['id'], 'topic_id' => (int)$r['topic_id'], 'body' => $body, 'editing' => true]);
         return ['topic_id' => (int)$r['topic_id'], 'reply_id' => (int)$r['id']];
     }
-    require_length($body, length_limit('reply_body', 'min'), '回帖内容');
     $author = content_create_author('reply.create_author', ['body' => $body], ['topic_id' => $tid], ['body' => length_limit('reply_body', 'max')]);
     $author_id = (int)$author['user_id'];
     $body = $author['body'];
@@ -2704,8 +2696,10 @@ function floor_index_record(int $topic_id, int $reply_id, int $created_at): void
 function topic_floor_index(int $topic_id): array
 {
     if (isset($GLOBALS['__floor_cache'][$topic_id])) return $GLOBALS['__floor_cache'][$topic_id];
-    $rows = q('SELECT reply_id AS id,created_at FROM app_topics_del WHERE topic_id=? ORDER BY created_at,id', [$topic_id])->fetchAll();
-    return $GLOBALS['__floor_cache'][$topic_id] = array_map(static fn(array $r): array => ['id' => (int)$r['id'], 'created_at' => (int)$r['created_at']], $rows);
+    $rows = q('SELECT reply_id AS id,created_at FROM app_topics_del WHERE topic_id=? ORDER BY created_at,reply_id', [$topic_id]);
+    $gaps = [];
+    foreach ($rows as $row) $gaps[] = ['id' => (int)$row['id'], 'created_at' => (int)$row['created_at']];
+    return $GLOBALS['__floor_cache'][$topic_id] = $gaps;
 }
 function gap_before(array $del, int $created_at, int $reply_id): int
 {
@@ -2718,38 +2712,31 @@ function gap_before(array $del, int $created_at, int $reply_id): int
     }
     return $lo;
 }
-function reply_position_floor(int $topic_id, int $created_at, int $reply_id): int
+function reply_offset(int $topic_id, int $created_at, int $reply_id, bool $desc, ?int $last_reply_at = null): int
 {
-    $floor = 1 + (int)q('SELECT COUNT(*) FROM app_replies WHERE topic_id=? AND (created_at<? OR (created_at=? AND id<?))', [$topic_id, $created_at, $created_at, $reply_id])->fetchColumn();
-    foreach (topic_floor_index($topic_id) as $gap) {
-        if ($gap['created_at'] < $created_at || ($gap['created_at'] === $created_at && $gap['id'] < $reply_id)) $floor++;
+    if (!$desc && $created_at === $last_reply_at) {
+        $counts = one('SELECT reply_count,(SELECT COUNT(*) FROM app_replies WHERE topic_id=? AND (created_at,id)>(?,?)) AS newer FROM app_topics WHERE id=?', [$topic_id, $created_at, $reply_id, $topic_id]);
+        if ($counts && $counts['reply_count'] > $counts['newer']) return (int)$counts['reply_count'] - (int)$counts['newer'] - 1;
     }
-    return $floor;
+    $operator = $desc ? '>' : '<';
+    return (int)val("SELECT COUNT(*) FROM app_replies WHERE topic_id=? AND (created_at,id)$operator(?,?)", [$topic_id, $created_at, $reply_id]);
+}
+function reply_position_floor(int $topic_id, int $created_at, int $reply_id, ?int $last_reply_at = null): int
+{
+    $deleted = (int)val('SELECT COUNT(*) FROM app_topics_del WHERE topic_id=? AND (created_at,reply_id)<(?,?)', [$topic_id, $created_at, $reply_id]);
+    return 1 + $deleted + reply_offset($topic_id, $created_at, $reply_id, false, $last_reply_at);
 }
 function floor_live_position(int $topic_id, int $floor): int
 {
     $gaps = topic_floor_index($topic_id);
-    $limit = min(count($gaps), $floor - 1);
-    if ($limit < 1) return max(1, $floor);
-    $pos = $floor;
-    $i = 0;
-    $live_before = 0;
-    $cap = $gaps[$limit - 1];
-    $live = q('SELECT created_at,id FROM app_replies WHERE topic_id=? AND (created_at,id)<(?,?) ORDER BY created_at,id', [$topic_id, (int)$cap['created_at'], (int)$cap['id']]);
-    $row = $live->fetch(PDO::FETCH_NUM);
-    for ($k = 0; $k < $limit; $k++) {
-        $i = $k + 1;
-        $gap_at = (int)$gaps[$k]['created_at'];
-        $gap_id = (int)$gaps[$k]['id'];
-        while ($row !== false && ((int)$row[0] < $gap_at || ((int)$row[0] === $gap_at && (int)$row[1] < $gap_id))) {
-            $live_before++;
-            $row = $live->fetch(PDO::FETCH_NUM);
-        }
-        if ($live_before + $i >= $floor) break;
-        $pos--;
+    $position = max(1, $floor - count($gaps));
+    if ($position >= $floor) return $position;
+    $live = q('SELECT created_at,id FROM app_replies WHERE topic_id=? ORDER BY created_at,id LIMIT ? OFFSET ?', [$topic_id, $floor - $position, $position - 1]);
+    while ($row = $live->fetch(PDO::FETCH_NUM)) {
+        if ($position + gap_before($gaps, (int)$row[0], (int)$row[1]) >= $floor) break;
+        $position++;
     }
-    $live->closeCursor();
-    return max(1, $pos);
+    return $position;
 }
 function apply_reply_floors(array $replies, array $topic, int $page, int $size, bool $reply_desc): array
 {
@@ -2758,8 +2745,8 @@ function apply_reply_floors(array $replies, array $topic, int $page, int $size, 
     $del_index = topic_floor_index((int)$topic['id']);
     foreach ($replies as $i => $reply) {
         if (!is_array($reply)) continue;
-        $floor = $reply_desc ? (int)$topic['reply_count'] - $off - $i + gap_before($del_index, (int)($reply['created_at'] ?? 0), (int)($reply['id'] ?? 0)) : $off + $i + 1 + gap_before($del_index, (int)($reply['created_at'] ?? 0), (int)($reply['id'] ?? 0));
-        $replies[$i]['reply_floor'] = max(1, $floor);
+        $position = $reply_desc ? (int)$topic['reply_count'] - $off - $i : $off + $i + 1;
+        $replies[$i]['reply_floor'] = max(1, $position + gap_before($del_index, (int)($reply['created_at'] ?? 0), (int)($reply['id'] ?? 0)));
     }
     return $replies;
 }
@@ -3208,17 +3195,14 @@ function topic_page(): void
             $floor = (int)$t['reply_count'] + $gap_count;
             $_GET['floor'] = (string)$floor;
         }
-        $anchor_pos = floor_live_position((int)$t['id'], $floor);
-        $_GET['p'] = (string)max(1, $reply_desc ? (int)(((int)$t['reply_count'] - $anchor_pos) / $size) + 1 : (int)(($anchor_pos - 1) / $size) + 1);
+        $position = floor_live_position((int)$t['id'], $floor);
+        $offset = $reply_desc ? (int)$t['reply_count'] - $position : $position - 1;
+        $_GET['p'] = (string)(1 + intdiv(max(0, $offset), $size));
     } elseif ($replyid > 0) {
-        $reply = row('app_replies', 'id', $replyid);
-        if ($reply && (int)$reply['topic_id'] !== (int)$t['id']) $reply = null;
-        if ($reply) {
-            $anchor_pos = floor_live_position((int)$t['id'], reply_position_floor((int)$t['id'], (int)$reply['created_at'], $replyid));
-            $_GET['p'] = (string)max(1, $reply_desc ? (int)(((int)$t['reply_count'] - $anchor_pos) / $size) + 1 : (int)(($anchor_pos - 1) / $size) + 1);
-        } else {
-            err('回复不存在或已被删除', 404);
-        }
+        $created_at = val('SELECT created_at FROM app_replies WHERE id=? AND topic_id=?', [$replyid, (int)$t['id']]);
+        if ($created_at === false) err('回复不存在或已被删除', 404);
+        $offset = reply_offset((int)$t['id'], (int)$created_at, $replyid, $reply_desc, (int)$t['last_reply_at']);
+        $_GET['p'] = (string)(1 + intdiv($offset, $size));
     }
     $p = max(1, (int)($_GET['p'] ?? 1));
     $off = ($p - 1) * $size;
@@ -3288,15 +3272,7 @@ function reply_edit_page(): void
             go(route_url('topic', ['id' => (int)$r['topic_id'], 'replyid' => (int)$r['id']]));
         }
         if (is_post_request() && ($_POST['do'] ?? '') === 'delete') {
-            if (trim((string)$r['body']) === '') err('回复已删除');
-            tx(function () use ($r) {
-                fire('content.before_delete', ['table' => 'replies', 'row' => $r]);
-                reply_fts_delete((int)$r['id']);
-                floor_index_record((int)$r['topic_id'], (int)$r['id'], (int)$r['created_at']);
-                q('DELETE FROM app_replies WHERE id=?', [(int)$r['id']]);
-                refresh_topic_stats((int)$r['topic_id']);
-                content_delete_notify($r, true, (int)$r['topic_id']);
-            });
+            del('replies', $reply_id);
             go(route_url('topic', ['id' => (int)$r['topic_id']]));
         }
         if (trim((string)$r['body']) === '') err('回复已删除，无法编辑');
@@ -3306,12 +3282,12 @@ function reply_edit_page(): void
         if (!empty($saved['redirect'])) go($saved['redirect']);
         if (ajax_request() && $editing) go(route_url('topic', ['id' => $saved['topic_id'], 'replyid' => $saved['reply_id']]));
         if (ajax_request()) {
+            $topic = one('SELECT id,forum_id,view_count,reply_count,reply_order,last_reply_at FROM app_topics WHERE id=?', [$saved['topic_id']]) ?: err('主题不存在');
+            if ((int)$topic['reply_order'] === 1) go(route_url('topic', ['id' => $saved['topic_id'], 'replyid' => $saved['reply_id']]));
             $row = row('app_replies', 'id', $saved['reply_id']) ?: err('回复不存在');
             $row = attach_users([$row])[0];
-            $topic = row('app_topics', 'id', $saved['topic_id']) ?: ['view_count' => 0, 'reply_count' => 0, 'reply_order' => 0];
-            $floor = reply_position_floor((int)$topic['id'], (int)$row['created_at'], (int)$row['id']);
+            $floor = reply_position_floor((int)$topic['id'], (int)$row['created_at'], (int)$row['id'], (int)$topic['last_reply_at']);
             $ops = quote_reply_action($row, $floor);
-            if ((int)($topic['reply_order'] ?? 0) === 1) go(route_url('topic', ['id' => $saved['topic_id'], 'replyid' => $saved['reply_id']]));
             $reply_html = topic_post_row($row, $row['body'], (int)$row['created_at'], $ops, '', '', false, ['reply_position' => $floor, 'forum_id' => (int)($topic['forum_id'] ?? 0), 'list' => false]);
             $payload = ['ok' => 1, 'html' => $reply_html, 'stats_html' => topic_stats_html((int)$topic['view_count'], (int)$topic['reply_count'])];
             $reply_assets_css = Plugin::plugin_assets_ondemand_html('css');
