@@ -1853,13 +1853,14 @@ function content_special_links_html(string $escaped_text, int $topic_id = 0): st
 }
 function markdown_html(string $text, int $quote_depth = 0, int $topic_id = 0): string
 {
-    $text = (string)hook('markdown.before', $text);
-    $text = str_replace(["\r\n", "\r"], "\n", trim($text));
+    $hooks = $GLOBALS['__hook_registry'] ?? hook_registry();
+    if (isset($hooks['markdown.before'])) $text = (string)hook('markdown.before', $text);
+    $text = trim($text);
     if ($text === '') return '';
-    $rendered = hook('markdown.render', null, ['text' => $text, 'quote_depth' => $quote_depth, 'topic_id' => $topic_id]);
-    if (is_string($rendered)) return (string)hook('markdown.after', $rendered, ['text' => $text]);
-    $html = '<p>' . str_replace("\n", '<br>', content_special_links_html(h($text), $topic_id)) . '</p>';
-    return (string)hook('markdown.after', $html, ['text' => $text]);
+    if (str_contains($text, "\r")) $text = str_replace(["\r\n", "\r"], "\n", $text);
+    $html = isset($hooks['markdown.render']) ? hook('markdown.render', null, ['text' => $text, 'quote_depth' => $quote_depth, 'topic_id' => $topic_id]) : null;
+    if (!is_string($html)) $html = '<p>' . str_replace("\n", '<br>', content_special_links_html(h($text), $topic_id)) . '</p>';
+    return isset($hooks['markdown.after']) ? (string)hook('markdown.after', $html, ['text' => $text]) : $html;
 }
 function avatar_picker_html(array $u): string
 {
@@ -1916,7 +1917,8 @@ function topic_post_row(array $row, string $body, int $time, string $ops = '', s
     $title_html = $has_title ? '<div class="post-topic-title"><h1 class="post-content-title">' . h($title) . '</h1>' . $stats . '</div>' : '';
     $avatar = avatar_link_tag((int)$row['user_id'], (string)$row['username'], (string)($row['avatar_style'] ?? ''), '', (string)($row['avatar_seed'] ?? ''));
     $floor_attr = $floor > 0 ? ' data-floor="' . $floor . '"' : '';
-    $floor_html = $floor > 0 ? '<a class="post-floor" href="' . h(route_url('topic', ['id' => $topic_id, 'floor' => $floor])) . '">#' . $floor . '</a>' : '<span class="post-floor">主楼</span>';
+    $copy_url = h(route_url('topic', ['id' => $topic_id, 'floor' => $floor > 0 ? $floor : null]));
+    $floor_html = $floor > 0 ? '<a class="post-floor" href="' . $copy_url . '">#' . $floor . '</a>' : '<span class="post-floor">主楼</span>';
     $ops_left = '';
     $ops_menu = '';
     foreach ((array)hook('post.ops_actions', [], ['row' => $row, 'is_reply' => $is_reply, 'topic_id' => $topic_id, 'floor' => $floor] + $ctx) as $ops_item) {
@@ -1930,18 +1932,21 @@ function topic_post_row(array $row, string $body, int $time, string $ops = '', s
         $ops_menu .= '<a class="icon-action icon-edit" href="' . h($edit_url) . '" title="编辑"><span>编辑</span></a>';
     }
     if ($topic_id > 0) {
-        $copy_url = route_url('topic', ['id' => $topic_id] + ($floor > 0 ? ['floor' => $floor] : []));
-        $ops_menu .= '<button type="button" class="post-ops-menu-item icon-action icon-link" data-post-ops-copy="' . h($copy_url) . '" title="复制链接"><span>复制链接</span></button>';
+        $ops_menu .= '<button type="button" class="post-ops-menu-item icon-action icon-link" data-post-ops-copy="' . $copy_url . '" title="复制链接"><span>复制链接</span></button>';
     }
     $ops_toggle = $ops_menu !== '' ? '<button type="button" class="post-ops-toggle" aria-label="更多操作" aria-haspopup="true" aria-expanded="false"><span aria-hidden="true">⋮</span></button><div class="post-ops-menu" hidden>' . $ops_menu . '</div>' : '';
     $ops_html = $ops !== '' || $ops_left !== '' || $floor_html !== '' || $ops_toggle !== '' ? '<div class="post-ops"' . ($is_reply ? '' : ' data-slot="topic.actions"') . '>' . $ops . $ops_left . $floor_html . $ops_toggle . '</div>' : '';
     $row_slots = $is_reply ? 'reply.after_render reply.content_after' : 'topic.after_render topic.content_after';
     $uid_html = ((int)($row['user_id'] ?? 0) > 0 && empty($row['plugin_anonymous_posting_masked']) && (string)($row['username'] ?? '') !== '匿名') ? '<span class="post-user-group user-uid-badge" title="用户 UID"><span class="user-uid-icon" aria-hidden="true">' . svg_icon('id') . '</span>' . (int)$row['user_id'] . '</span>' : '';
     $tags_html = topic_user_group_html($row) . user_state_tag_html($row) . $uid_html;
-    $body_html = (string)hook($is_reply ? 'reply.content_html' : 'topic.content_html', markdown_html($body, 0, $topic_id), ['row' => $row, 'body' => $body, 'topic_id' => $topic_id] + $ctx);
-    $html = '<li class="post-item post-entry' . ($has_title ? ' has-title' : '') . ($highlight ? ' post-highlight' : '') . '" id="post-' . (int)($row['id'] ?? 0) . '" data-slot="' . $row_slots . '"' . $floor_attr . '>' . $title_html . '<div class="post-avatar">' . $avatar . '</div><div class="post-body"><div class="post-head' . ($floor > 0 ? ' has-floor' : '') . '"><div class="post-info"><a class="post-title post-author" href="' . h(route_url('user', ['id' => (int)$row['user_id']])) . '">' . h($row['username']) . '</a><span class="post-time">' . human_time($time) . '</span></div></div><div class="post-meta">' . $tags_html . '</div></div><div class="post-content">' . $body_html . $ops_html . '</div></li>';
-    $html = (string)hook($is_reply ? 'reply.after_render' : 'topic.after_render', $html, ['row' => $row, 'body' => $body] + $ctx);
+    $body_html = markdown_html($body, 0, $topic_id);
+    $prefix = $is_reply ? 'reply.' : 'topic.';
+    $hooks = $GLOBALS['__hook_registry'] ?? hook_registry();
+    if (isset($hooks[$prefix . 'content_html'])) $body_html = (string)hook($prefix . 'content_html', $body_html, ['row' => $row, 'body' => $body] + $ctx);
+    $html = '<li class="post-item post-entry' . ($has_title ? ' has-title' : '') . ($highlight ? ' post-highlight' : '') . '" id="post-' . (int)($row['id'] ?? 0) . '" data-slot="' . $row_slots . '"' . $floor_attr . '>' . $title_html . '<div class="post-avatar">' . $avatar . '</div><div class="post-body"><div class="post-head' . ($floor > 0 ? ' has-floor' : '') . '"><div class="post-info"><a class="post-title post-author" href="' . h(route_url('user', ['id' => (int)$row['user_id']])) . '">' . h($row['username']) . '</a><span class="post-time">' . human_time($time) . '</span></div></div><div class="post-meta">' . $tags_html . '</div></div><div class="post-content">' . $body_html . $ops_html . '</div>';
     $anchor = html_anchor($is_reply ? 'reply' : 'post', (int)($row['id'] ?? 0));
+    if (!isset($hooks[$prefix . 'after_render']) && !isset($hooks[$prefix . 'content_after'])) return $html . $anchor . '</li>';
+    $html = (string)hook($prefix . 'after_render', $html . '</li>', ['row' => $row, 'body' => $body] + $ctx);
     if (str_ends_with($html, '</li>')) {
         $html = substr($html, 0, -5) . $anchor . '</li>';
     } else {
@@ -2700,13 +2705,16 @@ function floor_index_record(int $topic_id, int $reply_id, int $created_at): void
     q('INSERT INTO app_topics_del(topic_id,reply_id,created_at) VALUES(?,?,?)', [$topic_id, $reply_id, $created_at]);
     floor_index_clear();
 }
-function topic_floor_index(int $topic_id): array
+function topic_floor_index(int $topic_id, ?array $first = null, ?array $last = null): array
 {
-    if (isset($GLOBALS['__floor_cache'][$topic_id])) return $GLOBALS['__floor_cache'][$topic_id];
-    $rows = q('SELECT reply_id AS id,created_at FROM app_topics_del WHERE topic_id=? ORDER BY created_at,reply_id', [$topic_id]);
+    $bounded = $first !== null && $last !== null;
+    if (!$bounded && isset($GLOBALS['__floor_cache'][$topic_id])) return $GLOBALS['__floor_cache'][$topic_id];
+    $range = $bounded ? ' AND (created_at,reply_id)>=(?,?) AND (created_at,reply_id)<(?,?)' : '';
+    $rows = q("SELECT reply_id AS id,created_at FROM app_topics_del WHERE topic_id=?$range ORDER BY created_at,reply_id", $bounded ? [$topic_id, ...$first, ...$last] : [$topic_id]);
     $gaps = [];
     foreach ($rows as $row) $gaps[] = ['id' => (int)$row['id'], 'created_at' => (int)$row['created_at']];
-    return $GLOBALS['__floor_cache'][$topic_id] = $gaps;
+    if (!$bounded) $GLOBALS['__floor_cache'][$topic_id] = $gaps;
+    return $gaps;
 }
 function gap_before(array $del, int $created_at, int $reply_id): int
 {
@@ -2733,27 +2741,43 @@ function reply_position_floor(int $topic_id, int $created_at, int $reply_id, ?in
     $deleted = (int)val('SELECT COUNT(*) FROM app_topics_del WHERE topic_id=? AND (created_at,reply_id)<(?,?)', [$topic_id, $created_at, $reply_id]);
     return 1 + $deleted + reply_offset($topic_id, $created_at, $reply_id, false, $last_reply_at);
 }
-function floor_live_position(int $topic_id, int $floor): int
+function floor_live_position(int $topic_id, int $floor, ?int $gap_count = null, ?int $reply_count = null): int
 {
-    $gaps = topic_floor_index($topic_id);
-    $position = max(1, $floor - count($gaps));
-    if ($position >= $floor) return $position;
-    $live = q('SELECT created_at,id FROM app_replies WHERE topic_id=? ORDER BY created_at,id LIMIT ? OFFSET ?', [$topic_id, $floor - $position, $position - 1]);
-    while ($row = $live->fetch(PDO::FETCH_NUM)) {
-        if ($position + gap_before($gaps, (int)$row[0], (int)$row[1]) >= $floor) break;
-        $position++;
-    }
-    return $position;
+    if ($floor <= 1) return 1;
+    $gap_count ??= (int)val('SELECT COUNT(*) FROM app_topics_del WHERE topic_id=?', [$topic_id]);
+    if (!$gap_count) return $floor;
+    $reply_count ??= (int)val('SELECT reply_count FROM app_topics WHERE id=?', [$topic_id]);
+    $from_end = $reply_count + $gap_count - $floor;
+    $reverse = $from_end >= 0 && $from_end < $floor - 1;
+    $order = $reverse ? 'created_at DESC,id DESC' : 'created_at,id';
+    $target = one("SELECT created_at,id FROM app_replies WHERE topic_id=?
+        UNION ALL SELECT created_at,reply_id AS id FROM app_topics_del WHERE topic_id=?
+        ORDER BY $order LIMIT 1 OFFSET ?", [$topic_id, $topic_id, $reverse ? $from_end : $floor - 1]);
+    if (!$target) return max(1, $floor - $gap_count);
+    $operator = $reverse ? '>=' : '<';
+    $gaps = (int)val("SELECT COUNT(*) FROM app_topics_del WHERE topic_id=? AND (created_at,reply_id)$operator(?,?)", [$topic_id, $target['created_at'], $target['id']]);
+    return $floor - ($reverse ? $gap_count - $gaps : $gaps);
 }
 function apply_reply_floors(array $replies, array $topic, int $page, int $size, bool $reply_desc): array
 {
     if (!$replies) return $replies;
     $off = ($page - 1) * $size;
-    $del_index = topic_floor_index((int)$topic['id']);
+    $topic_id = (int)$topic['id'];
+    $first = $last = null;
+    foreach ($replies as $reply) {
+        if (!is_array($reply)) continue;
+        $key = [(int)($reply['created_at'] ?? 0), (int)($reply['id'] ?? 0)];
+        if ($first === null || $key < $first) $first = $key;
+        if ($last === null || $key > $last) $last = $key;
+    }
+    if ($first === null) return $replies;
+    $through_page = (int)val('SELECT COUNT(*) FROM app_topics_del WHERE topic_id=? AND (created_at,reply_id)<(?,?)', [$topic_id, ...$last]);
+    $del_index = $through_page && $first !== $last ? topic_floor_index($topic_id, $first, $last) : [];
+    $before = $through_page - count($del_index);
     foreach ($replies as $i => $reply) {
         if (!is_array($reply)) continue;
         $position = $reply_desc ? (int)$topic['reply_count'] - $off - $i : $off + $i + 1;
-        $replies[$i]['reply_floor'] = max(1, $position + gap_before($del_index, (int)($reply['created_at'] ?? 0), (int)($reply['id'] ?? 0)));
+        $replies[$i]['reply_floor'] = max(1, $position + $before + gap_before($del_index, (int)($reply['created_at'] ?? 0), (int)($reply['id'] ?? 0)));
     }
     return $replies;
 }
@@ -2911,7 +2935,7 @@ function topic_index_sort(bool $profile): string
     $_COOKIE['__topic_index_sort'] = $sort;
     return $sort;
 }
-function topic_index_data(int $fid, ?array $user, string $profile_tab, string $query, string $search_field, string $sort, int $page, int $size, bool $tab_allowed = true, string $denied_notice = ''): array
+function topic_index_data(int $fid, ?array $user, string $profile_tab, string $query, string $search_field, string $sort, int $page, int $size, bool $tab_allowed = true, string $denied_notice = '', bool $pagination_only = false): array
 {
     $profile_uid = (int)($user['id'] ?? 0);
     $offset = ($page - 1) * $size;
@@ -2970,7 +2994,15 @@ function topic_index_data(int $fid, ?array $user, string $profile_tab, string $q
         $extra_where = trim((string)hook('topic.index_data.where', '', $ctx));
         if ($extra_where !== '') $where = ($where === '' ? 'WHERE ' : $where . ' AND ') . '(' . $extra_where . ')';
         $site_stats = $query === '' && $where === '' ? hook('site_stats.data', null) : null;
-        $total = $query !== '' ? 0 : (is_array($site_stats) && array_key_exists('topics', $site_stats) ? (int)$site_stats['topics'] : (int)val("SELECT COUNT(*) FROM app_topics $where", $params));
+        $hooks = hook_registry();
+        if ($query !== '') $total = 0;
+        elseif (is_array($site_stats) && array_key_exists('topics', $site_stats)) $total = (int)$site_stats['topics'];
+        elseif ($pagination_only && $where === '' && !isset($hooks['topic.index_data.loaded']) && !isset($hooks['topic.index_template.before']) && !isset($hooks['topic.index_template'])) {
+            $skip = (max_pagination_pages() - 1) * $size;
+            if ($skip === 0) $total = 0;
+            elseif (db_driver() === 'sqlite' && $skip > 1500) $total = (int)val('SELECT COUNT(*) FROM app_topics');
+            else $total = (int)val('SELECT CASE WHEN EXISTS (SELECT 1 FROM app_topics LIMIT 1 OFFSET ?) THEN ? ELSE (SELECT COUNT(*) FROM app_topics) END', [$skip, $skip + 1]);
+        } else $total = (int)val("SELECT COUNT(*) FROM app_topics $where", $params);
         $order = $sort === 'post' ? 'created_at DESC,id DESC' : 'last_reply_at DESC,id DESC';
         $extra_order = trim((string)hook('topic.index_data.order', '', $ctx));
         if ($extra_order !== '') $order = $extra_order . ', ' . $order;
@@ -3118,7 +3150,7 @@ function topic_index_page(?array $filter_forum = null, ?array $filter_user = nul
             $profile_tab_notice = trim($allowed);
         }
     }
-    $data = topic_index_data($fid, $filter_user, $profile_tab, $q, $search_field, $sort, $p, $size, $profile_tab_allowed, $profile_tab_notice);
+    $data = topic_index_data($fid, $filter_user, $profile_tab, $q, $search_field, $sort, $p, $size, $profile_tab_allowed, $profile_tab_notice, !$filter_forum && !$filter_user);
     if ($profile_uid && $profile_tab_allowed && $profile_tab === 'notifications' && notification_box() === 'all') mark_notifications_read($profile_uid, (int)$data['unread_total']);
     $title = $profile_uid ? $filter_user['username'] : ($filter_forum ? $filter_forum['name'] : '首页');
     $seo = [];
@@ -3147,7 +3179,14 @@ function topic_page_replies(array $topic, int $page, int $size, int $offset, boo
         return is_array($loaded) ? $loaded : $data;
     }
     $order = $reply_desc ? 'created_at DESC,id DESC' : 'created_at,id';
-    $replies = q("SELECT * FROM app_replies WHERE topic_id=? ORDER BY $order LIMIT ? OFFSET ?", [(int)$topic['id'], $size, $offset])->fetchAll();
+    $window = "FROM app_replies WHERE topic_id=? ORDER BY $order LIMIT ? OFFSET ?";
+    $sql = "SELECT * $window";
+    if ($offset >= 1000) {
+        $sql = db_driver() === 'mysql'
+            ? "SELECT app_replies.* FROM (SELECT id AS page_id $window) AS picked JOIN app_replies ON app_replies.id=picked.page_id ORDER BY $order"
+            : "SELECT * FROM app_replies WHERE id IN (SELECT id $window) ORDER BY $order";
+    }
+    $replies = q($sql, [(int)$topic['id'], $size, $offset])->fetchAll();
     $posts = attach_users(array_merge([$topic], $replies));
     $topic = array_shift($posts);
     $replies = $posts;
@@ -3206,12 +3245,12 @@ function topic_page(): void
     $floor = id('floor');
     $reply_desc = (int)($t['reply_order'] ?? 0) === 1;
     if ($floor > 0) {
-        $gap_count = count(topic_floor_index((int)$t['id']));
+        $gap_count = (int)val('SELECT COUNT(*) FROM app_topics_del WHERE topic_id=?', [(int)$t['id']]);
         if ($floor > (int)$t['reply_count'] + $gap_count) {
             $floor = (int)$t['reply_count'] + $gap_count;
             $_GET['floor'] = (string)$floor;
         }
-        $position = floor_live_position((int)$t['id'], $floor);
+        $position = floor_live_position((int)$t['id'], $floor, $gap_count, (int)$t['reply_count']);
         $offset = $reply_desc ? (int)$t['reply_count'] - $position : $position - 1;
         $_GET['p'] = (string)(1 + intdiv(max(0, $offset), $size));
     } elseif ($replyid > 0) {
