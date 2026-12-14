@@ -1025,9 +1025,8 @@ final class Plugin
         if (!is_array($item)) err((string)($market['message'] ?? '') ?: '插件市场没有返回该插件');
         if (empty($item['online_install'])) err((int)($item['price_points'] ?? 0) > 0 ? '授权码无效、已使用或已过期，请在插件页面重新获取' : '该插件暂不支持在线安装');
         $code = (string)($item['code'] ?? '');
-        if (!str_starts_with(ltrim($code), '<?php')) err('插件代码格式错误');
         if ((string)$item['sha256'] !== '' && !hash_equals((string)$item['sha256'], hash('sha256', $code))) err('插件代码校验失败');
-        if (self::plugin_manifest_code_id($code) !== $id) err('插件代码 ID 与市场 ID 不一致');
+        if (self::plugin_source_validate($code) !== $id) err('插件代码 ID 与市场 ID 不一致');
         $dir = PLUGIN_DIR . '/' . $id;
         $file = $dir . '/plugin.php';
         $plugin_file_loaded = array_key_exists($file, $GLOBALS['__plugin_raw'] ?? []);
@@ -1108,6 +1107,7 @@ final class Plugin
             self::plugin_zip_extract($zip, $temp, false, $id);
             $installed = $temp . '/plugin.php';
             $bundle_code = is_file($installed) && !is_link($installed) ? file_get_contents($installed) : false;
+            $bundle_code = is_string($bundle_code) ? self::plugin_source_normalize($bundle_code) : $bundle_code;
             $normalize = static fn(string $value): string => str_replace(["\r\n", "\r"], "\n", trim($value));
             if (!is_string($bundle_code) || !hash_equals(hash('sha256', $normalize($code)), hash('sha256', $normalize($bundle_code)))) throw new RuntimeException('压缩包内 plugin.php 与插件代码不一致');
             if (file_put_contents($installed, $code, LOCK_EX) === false) throw new RuntimeException('插件文件写入失败');
@@ -2766,6 +2766,9 @@ final class Plugin
             $code = file_get_contents($root . '/plugin.php');
             if (!is_string($code) || trim($code) === '') throw new RuntimeException('插件文件不存在或为空');
             $id = self::plugin_source_validate($code);
+            $source = $root . '/plugin.php';
+            if (is_link($source) || file_put_contents($source, $code, LOCK_EX) === false) throw new RuntimeException('插件文件写入失败');
+            @chmod($source, 0644);
             self::plugin_replace_directory($id, $root);
         } catch (Throwable $e) {
             err('插件压缩包无效：' . $e->getMessage());
@@ -2773,23 +2776,156 @@ final class Plugin
         return self::plugin_upload_commit($id);
     }
 
-    private static function plugin_source_validate(string $code): string
+    private static function plugin_source_normalize(string $code): string
     {
-        try {
-            token_get_all($code, TOKEN_PARSE);
-        } catch (Throwable) {
-            err('插件 PHP 语法无效');
+        do {
+            $code = ltrim($code, " \t\n\r\0\x0B");
+            if (!str_starts_with($code, "\xEF\xBB\xBF")) break;
+            $code = substr($code, 3);
+        } while (true);
+        return $code;
+    }
+
+    private static function plugin_source_defined_call(array $tokens, int $index, int &$end): bool
+    {
+        $token = $tokens[$index] ?? null;
+        if (!is_array($token)) return false;
+        if ($token[0] === T_STRING) {
+            $name = $token[1];
+        } elseif ($token[0] === T_NAME_FULLY_QUALIFIED) {
+            $name = ltrim($token[1], '\\');
+        } else {
+            return false;
         }
-        if (!str_starts_with(ltrim($code), '<?php') || preg_match('/!\s*defined\s*\(\s*[\'\"]APP_ROOT[\'\"]\s*\)/', $code) !== 1) err('不是标准的插件脚本');
-        preg_match_all('/\breturn\s*\[\s*([\'\"])id\1\s*=>\s*([\'\"])([a-z0-9][a-z0-9_-]{0,63})\2/s', $code, $matches, PREG_OFFSET_CAPTURE);
-        $match_index = count($matches[0] ?? []) - 1;
-        $id = $match_index >= 0 ? (string)$matches[3][$match_index][0] : '';
-        $manifest_offset = $match_index >= 0 ? (int)$matches[0][$match_index][1] : -1;
-        $manifest = $manifest_offset >= 0 ? substr($code, $manifest_offset) : '';
+        if (strcasecmp($name, 'defined') !== 0) return false;
+        if (($tokens[$index + 1] ?? null) !== '(') return false;
+        $argument = $tokens[$index + 2] ?? null;
+        if (!is_array($argument) || $argument[0] !== T_CONSTANT_ENCAPSED_STRING || substr($argument[1], 1, -1) !== 'APP_ROOT') return false;
+        if (($tokens[$index + 3] ?? null) !== ')') return false;
+        $end = $index + 3;
+        return true;
+    }
+
+    private static function plugin_source_guard_condition(array $tokens): bool
+    {
+        $normalized = [];
+        $count = count($tokens);
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+            if ($token === '(' || $token === ')') continue;
+            if ($token === '!') {
+                $normalized[] = '!';
+                continue;
+            }
+            $end = 0;
+            if (self::plugin_source_defined_call($tokens, $i, $end)) {
+                $normalized[] = 'defined';
+                $i = $end;
+                continue;
+            }
+            if (is_array($token) && $token[0] === T_STRING) {
+                $literal = strtolower($token[1]);
+                if ($literal === 'true' || $literal === 'false') {
+                    $normalized[] = $literal;
+                    continue;
+                }
+            }
+            if (is_array($token) && in_array($token[0], [T_IS_IDENTICAL, T_IS_EQUAL, T_IS_NOT_IDENTICAL, T_IS_NOT_EQUAL], true)) {
+                $normalized[] = match ($token[0]) {
+                    T_IS_IDENTICAL => '===',
+                    T_IS_EQUAL => '==',
+                    T_IS_NOT_IDENTICAL => '!==',
+                    T_IS_NOT_EQUAL => '!=',
+                };
+                continue;
+            }
+            return false;
+        }
+        return in_array($normalized, [
+            ['!', 'defined'],
+            ['defined', '===', 'false'],
+            ['defined', '==', 'false'],
+            ['false', '===', 'defined'],
+            ['false', '==', 'defined'],
+            ['defined', '!==', 'true'],
+            ['defined', '!=', 'true'],
+            ['true', '!==', 'defined'],
+            ['true', '!=', 'defined'],
+        ], true);
+    }
+
+    private static function plugin_source_guard_exit(array $tokens, int $index): bool
+    {
+        $token = $tokens[$index] ?? null;
+        if (is_array($token) && $token[0] === T_EXIT) return true;
+        if ($token !== '{') return false;
+        $next = $tokens[$index + 1] ?? null;
+        return is_array($next) && $next[0] === T_EXIT;
+    }
+
+    private static function plugin_source_guard_valid(string $code): bool
+    {
+        $tokens = [];
+        foreach (token_get_all($code) as $token) {
+            if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) continue;
+            $tokens[] = $token;
+        }
+        $depth = 0;
+        $count = count($tokens);
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+            if ($token === '{' || (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
+                $depth++;
+                continue;
+            }
+            if ($token === '}') {
+                $depth = max(0, $depth - 1);
+                continue;
+            }
+            if ($depth !== 0) continue;
+            if (is_array($token) && $token[0] === T_RETURN) return false;
+            if (!is_array($token) || $token[0] !== T_IF || ($tokens[$i + 1] ?? null) !== '(') continue;
+            $condition = [];
+            $paren_depth = 1;
+            $j = $i + 2;
+            for (; $j < $count; $j++) {
+                $item = $tokens[$j];
+                if ($item === '(') {
+                    $paren_depth++;
+                    $condition[] = $item;
+                    continue;
+                }
+                if ($item === ')') {
+                    $paren_depth--;
+                    if ($paren_depth === 0) break;
+                    $condition[] = $item;
+                    continue;
+                }
+                $condition[] = $item;
+            }
+            if ($paren_depth !== 0 || !self::plugin_source_guard_condition($condition)) continue;
+            if (self::plugin_source_guard_exit($tokens, $j + 1)) return true;
+        }
+        return false;
+    }
+
+    private static function plugin_source_validate(string &$code): string
+    {
+        $code = self::plugin_source_normalize($code);
+        if (str_starts_with($code, "\xFE\xFF") || str_starts_with($code, "\xFF\xFE") || str_starts_with($code, "\x00\x00\xFE\xFF")) err('插件文件必须保存为 UTF-8 编码');
+        if (preg_match('/^<\?php(?:\s|$)/i', $code) !== 1) {
+            $prefix = substr($code, 0, 4);
+            err('插件文件必须以 <?php 开头' . ($prefix !== '' ? '（首字节 ' . bin2hex($prefix) . '）' : ''));
+        }
+        $manifest_error = null;
+        $manifest = self::plugin_manifest_code_parse($code, PLUGIN_DIR . '/plugin.php', $manifest_error);
+        if ($manifest === null) err((string)$manifest_error);
         foreach (['name', 'version', 'description', 'author'] as $key) {
-            if ($manifest === '' || preg_match('/[\'\"]' . preg_quote($key, '/') . '[\'\"]\s*=>/', $manifest) !== 1) err('插件 manifest 不完整');
+            if (!array_key_exists($key, $manifest) || !is_string($manifest[$key])) err('插件 manifest 缺少 ' . $key);
         }
+        $id = (string)($manifest['id'] ?? '');
         if (!self::plugin_id_valid($id) || $id === 'plugin_market') err('插件 ID 无效');
+        if (!self::plugin_source_guard_valid($code)) err('插件缺少 APP_ROOT 直接访问保护');
         return $id;
     }
 

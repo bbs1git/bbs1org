@@ -44,7 +44,7 @@ rg -n "data-slot=" index.php app/optional
 
 1. **身份**：目录名与 manifest `id` 一致，只用 `[a-z0-9_-]`。PHP 函数 `id_`、常量 `ID_`、类 `Id...`、JS 函数/顶层变量 `id_`、私有 Hook `id.`、CSS 类/变量/`data-*`/事件 `id-*`、`--id-*`、`data-id-*`。自有文件、锁、缓存、Cookie、`localStorage` 键也必须带 ID。
 2. **边界**：只写 `app/plugins/<id>/`。不改核心，不引入框架/Composer，不注册无前缀全局，不直接调用其他插件的函数/类/常量，不依赖其他插件的 CSS/JS。跨插件能力只能走私有 Hook：提供方未启用时 Hook 无人注册、原值返回，消费方据此降级。
-3. **文件**：`plugin.php` 开头必须是 `if (!defined('APP_ROOT')) exit;`。路径用 `DATA_DIR`、`PLUGIN_DIR`、`UPLOAD_DIR`，不要硬编码部署目录。
+3. **文件**：`plugin.php` 必须以 `<?php` 开头，并用 `if (!defined('APP_ROOT')) exit;` 做直接访问保护；上传会自动清理文件头空白与 UTF-8 BOM，保护行按 token 校验，接受 `!\defined(...)`、`defined(...) === false` 等安全等价写法，但新插件统一使用标准写法。路径用 `DATA_DIR`、`PLUGIN_DIR`、`UPLOAD_DIR`，不要硬编码部署目录。
 4. **manifest**：必须写 `id`、`name`、`version`、`description`、`author`；按需声明 `assets`（多文件模式可省略）、`assets_mode`、`hooks`、`links`、`routes`、`admin_tabs`、`cron`、`install`、`uninstall`、`entries`。manifest 必须是**静态字面量数组**：顶层直接 `return [...]`；值只允许字符串、数字、布尔、`null`、嵌套数组、`__DIR__` / `__FILE__` / `__LINE__`、顶层 `const` / `define()` 的单字面量常量，以及字符串 `.` 拼接。禁止函数调用、变量、闭包（含 `static fn`）、`array_merge()`、类常量、展开运算符和条件表达式；`hooks` 回调只能是函数名字符串。核心同步用 tokenizer 静态解析，**不再 include 插件文件**；解析失败会以「插件定义必须是静态返回的数组」或「插件语法错误」自动停用插件。需要动态值就改成顶层 `const` 或命名函数。
 5. **版本**：只要动过插件目录里的任何文件（`plugin.php`、`includes/`、`plugin.css` / `plugin.js`、`assets/`），manifest `version` 必须递增，至少补丁位。`description` 面向普通用户，只写可感知功能和收益，不写技术实现、依赖、版本更新点。
 6. **生命周期**：新插件同步后默认停用；市场安装/更新后也会停用，再次启用时才执行当前版本 `install`。`install` 必须可重复执行，只建自己的表、列、索引；Schema 函数只能在 `install` 里调用。`uninstall` 只删插件明确拥有的数据，不碰用户内容和别人的附件。读取旧配置要补默认值并归一化布尔、枚举、长度和上下限。
@@ -375,6 +375,8 @@ $js = \app\optional\Plugin::plugin_assets_html('js');
 | MySQL 报 1064 | MySQL 8 里 `AS empty` 是保留字；`SET` 求值顺序也和 SQLite 不同 |
 | 插件所有路由 404 | 先查 `enabled` / `status` / `disabled_reason`；fatal 后插件会被自动停用 |
 | 批量更新跳过你的插件 | 市场只认版本号；改了代码必须升 `version` |
+| 上传提示“必须以 <?php 开头” | 文件头仍有非空白不可见字节；用 `xxd -l 16` 查首字节，保存为 UTF-8 无 BOM |
+| 上传提示“缺少 APP_ROOT 直接访问保护” | 补标准的 `if (!defined('APP_ROOT')) exit;`，旧插件也要补 |
 | 两个主题同时启用后样式错乱 | 主题插件会静默合并，ID 字母序靠后的赢；换主题先停旧主题 |
 | 主仓库看不到插件改动 | `app/` 通常被主仓库忽略；`app/plugins` 在自己的仓库单独提交 |
 | 直接 SQL 启用插件后定时任务不跑 | 同步不会自动开 `app_cron_tasks`；到后台确认任务为启用状态 |
