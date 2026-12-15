@@ -1641,7 +1641,7 @@ function simple_paginate(bool $has_prev, bool $has_next, int $page, string $url,
     if ($has_next) $h .= '<li><a href="' . h($page_url($page + 1)) . '">下一页</a></li>';
     return $h . '</ul></div>';
 }
-function topic_page_links(int $topic_id, int $reply_count): string
+function topic_page_links(int $topic_id, int $reply_count, string $custom_url = ''): string
 {
     $size = max(1, (int)setting('replies_per_page', '50'));
     $pages = (int)ceil($reply_count / $size);
@@ -1654,7 +1654,8 @@ function topic_page_links(int $topic_id, int $reply_count): string
     $prev = 1;
     foreach ($nums as $i) {
         if ($i - $prev > 1) $h .= '<span class="topic-pages-sep">…</span>';
-        $h .= '<a href="' . h(route_url('topic', ['id' => $topic_id, 'p' => $i])) . '">' . $i . '</a>';
+        $page_url = $custom_url !== '' ? append_url_query($custom_url, ['p' => $i]) : route_url('topic', ['id' => $topic_id, 'p' => $i]);
+        $h .= '<a href="' . h($page_url) . '">' . $i . '</a>';
         $prev = $i;
     }
     return $h . '</span>';
@@ -2075,7 +2076,10 @@ function topic_list_row(array $t, string $sort, int $page = 1, int $page_size = 
     ] : [];
     if (isset($hooks['topic.before_render'])) {
         $filtered = hook('topic.before_render', ['row' => $t], $row_ctx);
-        if (is_array($filtered) && is_array($filtered['row'] ?? null)) $t = $filtered['row'];
+        if (is_array($filtered) && is_array($filtered['row'] ?? null)) {
+            $t = $filtered['row'];
+            if (is_string($filtered['custom_url'] ?? null) && $filtered['custom_url'] !== '') $row_ctx['custom_url'] = $filtered['custom_url'];
+        }
     }
     $time = (int)($t['time'] ?? ($sort === 'post' ? $t['created_at'] : ($t['last_reply_at'] ?: $t['created_at'])));
     $meta = '<span><a href="' . h(route_url('user', ['id' => (int)$t['user_id']])) . '">' . svg_icon('user') . h($t['username']) . '</a></span>';
@@ -2099,9 +2103,12 @@ function topic_list_row(array $t, string $sort, int $page = 1, int $page_size = 
         $last_reply_username = (string)($t['last_reply_username'] ?? '');
         if ($last_reply_username !== '') $meta .= '<span>' . svg_icon('user') . h($last_reply_username) . '</span>';
         if ($sort !== 'post') $meta .= $time_meta;
-        $pages = topic_page_links((int)$t['id'], (int)$t['reply_count']);
+        $custom_url = (string)($row_ctx['custom_url'] ?? '');
+        $pages = topic_page_links((int)$t['id'], (int)$t['reply_count'], $custom_url);
         $reply_id = (int)($t['my_reply_id'] ?? 0);
-        $topic_url = route_url('topic', ['id' => (int)$t['id'], 'replyid' => $reply_id > 0 ? $reply_id : null]);
+        $topic_url = $custom_url !== ''
+            ? append_url_query($custom_url, ['replyid' => $reply_id > 0 ? $reply_id : null])
+            : route_url('topic', ['id' => (int)$t['id'], 'replyid' => $reply_id > 0 ? $reply_id : null]);
         $pinned = (int)($t['is_pinned'] ?? 0) !== 0;
         $badges = $pinned ? '<span class="topic-badge pinned">置顶</span>' : '';
         $style = (string)($t['highlight_style'] ?? '') !== '' ? ' style="' . h((string)$t['highlight_style']) . '"' : '';
