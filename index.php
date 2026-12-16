@@ -2284,6 +2284,7 @@ function page(string $title, string $body, array $seo = []): void
     $head_extra = (string)hook('page.head', '', page_ctx(['title' => $title, 'page_title' => $page_title, 'seo' => $seo]));
     $flash = trim((string)($_COOKIE['__flash'] ?? ''));
     if ($flash !== '' && !headers_sent()) app_cookie('__flash', '', time() - 3600, true, false);
+    if (uid() > 0 && !headers_sent()) header('Cache-Control: private, no-store, no-cache, must-revalidate');
     $header_html = (string)hook('page.header', '', page_ctx(['title' => $title]));
     echo page_template(compact('title', 'body', 'seo', 'settings', 'site_name', 'page_title', 'is_home', 'meta', 'head_extra', 'header_html', 'flash') + page_ctx());
 }
