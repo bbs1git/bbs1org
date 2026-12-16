@@ -943,6 +943,11 @@ window.addEventListener("load", () => {
                 if (!response.ok) throw new Error("bundle");
                 return response.blob();
             })
+            .then(async (blob) => {
+                const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+                if (head.length < 2 || head[0] !== 0x50 || head[1] !== 0x4b) throw new Error("bundle");
+                return blob;
+            })
             .then((blob) => {
                 const input = document.createElement("input");
                 input.type = "file";

@@ -1479,7 +1479,7 @@ final class Plugin
     }
     public static function admin_plugin_upload_form(): string
     {
-        $form = '<form class="plugin-upload-form" method="post" action="' . h(admin_url(['tab' => 'plugins'])) . '" enctype="multipart/form-data">' . form_token() . hidden_inputs(['plugin_action' => 'upload']) . '<input type="file" name="plugin_file" accept=".php,.zip,application/zip" data-plugin-upload-file required><div class="plugin-upload-note">请选择 plugin.php 或插件 ZIP 上传。ZIP 可包含 plugin.css、plugin.js 等任意文件。⚠️ 同名插件将覆盖安装。</div><div class="confirm-actions"><button type="button" class="btn alt" data-modal-close>取消</button><button type="submit" class="plugin-enable" data-loading-text="上传中">上传</button></div></form>';
+        $form = '<form class="plugin-upload-form" method="post" action="' . h(admin_url(['tab' => 'plugins'])) . '" enctype="multipart/form-data">' . form_token() . hidden_inputs(['plugin_action' => 'upload']) . '<input type="file" name="plugin_file" data-plugin-upload-file required><div class="plugin-upload-note">支持插件 ZIP 或单文件 plugin.php（.php1、.txt 等后缀不限，按内容识别）。ZIP 可包含 plugin.css、plugin.js 等任意文件。⚠️ 同名插件将覆盖安装。</div><div class="confirm-actions"><button type="button" class="btn alt" data-modal-close>取消</button><button type="submit" class="plugin-enable" data-loading-text="上传中">上传</button></div></form>';
         return '<button type="button" class="plugin-head-button" data-plugin-upload-open>插件上传</button><template data-plugin-upload-template>' . $form . '</template>';
     }
     public static function admin_plugin_uninstall_form(string $id, array $extra = []): string
@@ -2721,7 +2721,10 @@ final class Plugin
         register_shutdown_function(static function () use ($upload_file): void {
             @unlink($upload_file);
         });
-        if (str_ends_with(strtolower((string)($file['name'] ?? '')), '.zip')) return self::plugin_upload_zip($upload_file);
+        $handle = @fopen($upload_file, 'rb');
+        $magic = $handle ? (string)fread($handle, 4) : '';
+        if ($handle) fclose($handle);
+        if (in_array($magic, ["PK\x03\x04", "PK\x05\x06", "PK\x07\x08"], true)) return self::plugin_upload_zip($upload_file);
         $code = file_get_contents($upload_file);
         if (!is_string($code)) err('插件文件读取失败');
         $id = self::plugin_source_validate($code);
