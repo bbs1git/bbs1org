@@ -59,7 +59,7 @@ https://bbs1.org
 
 服务器需先安装 Docker Engine 24+、Docker Compose v2 和 `unzip`。Docker 可使用以下命令安装：
 
-**官网与演示站：https://bbs1.org** · [英文介绍 English](https://bbs1.org/en.html) · [单文件 PHP 论坛](https://bbs1.org/single-file-php-forum.html) · [支持 SQLite 的 ```bash
+```bash
 curl -fsSL https://get.docker.com -o install-docker.sh
 sudo sh install-docker.sh
 ```
