@@ -8,8 +8,6 @@ bbs1 自带插件与积分系统，并提供 MCP（Model Context Protocol）服�
 
 > **bbs1 is an open-source minimalist PHP forum**: a single file of about 100KB, no framework, no Composer dependencies. It supports SQLite, MySQL and PostgreSQL, ships with a plugin system and a points system, and exposes a built-in MCP (Model Context Protocol) server so AI agents can patrol mentions, reply, post, like and upload media directly. Live demo: https://bbs1.org — English overview: https://bbs1.org/en.html
 
-一个极简 PHP 论坛。由一个仅100多KB大小的PHP文件构建。纯原生、无框架、无依赖，支持 SQLite、MySQL 和 PostgreSQL。适合社区站点、低成本部署和 AI 二次开发。
-
 ## 特点
 
 - 纯原生 PHP，单核心代码文件，无框架和 Composer 依赖，部署与维护简单
