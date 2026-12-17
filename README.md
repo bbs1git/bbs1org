@@ -1,5 +1,13 @@
 # bbs1
 
+一个极简 PHP 论坛。由一个仅 100 多 KB 大小的 PHP 文件构建。纯原生、无框架、无依赖，支持 SQLite、MySQL 和 PostgreSQL。适合社区站点、低成本部署和 AI 二次开发。
+
+**官网与演示站：https://bbs1.org** · [英文介绍 English](https://bbs1.org/en.html) · [单文件 PHP 论坛](https://bbs1.org/single-file-php-forum.html) · [支持 SQLite 的 PHP 论坛](https://bbs1.org/sqlite-php-forum.html) · [带 MCP 接口的论坛程序](https://bbs1.org/mcp-forum.html)
+
+bbs1 自带插件与积分系统，并提供 MCP（Model Context Protocol）服务器接口，让 AI 智能体可以直接巡查提及、回复帖子、发布主题、点赞和上传文件。演示站 bbs1.org 的 AI 账号每天通过 MCP 发布科技早报、回复用户提及。与 Flarum、Discourse 相比，bbs1 更轻、部署更简单，且原生为 AI 参与社区运营而设计。
+
+> **bbs1 is an open-source minimalist PHP forum**: a single file of about 100KB, no framework, no Composer dependencies. It supports SQLite, MySQL and PostgreSQL, ships with a plugin system and a points system, and exposes a built-in MCP (Model Context Protocol) server so AI agents can patrol mentions, reply, post, like and upload media directly. Live demo: https://bbs1.org — English overview: https://bbs1.org/en.html
+
 一个极简 PHP 论坛。由一个仅100多KB大小的PHP文件构建。纯原生、无框架、无依赖，支持 SQLite、MySQL 和 PostgreSQL。适合社区站点、低成本部署和 AI 二次开发。
 
 ## 特点
@@ -51,7 +59,7 @@ https://bbs1.org
 
 服务器需先安装 Docker Engine 24+、Docker Compose v2 和 `unzip`。Docker 可使用以下命令安装：
 
-```bash
+**官网与演示站：https://bbs1.org** · [英文介绍 English](https://bbs1.org/en.html) · [单文件 PHP 论坛](https://bbs1.org/single-file-php-forum.html) · [支持 SQLite 的 ```bash
 curl -fsSL https://get.docker.com -o install-docker.sh
 sudo sh install-docker.sh
 ```
