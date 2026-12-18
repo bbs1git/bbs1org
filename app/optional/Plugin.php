@@ -143,6 +143,7 @@ final class Plugin
             self::plugin_load($plugin);
             return $callback();
         } catch (Throwable $e) {
+            if (class_exists(CoreResponse::class, false) && $e instanceof CoreResponse) throw $e;
             self::plugin_disable_after_exception((string)($plugin['id'] ?? ''), $e);
             throw $e;
         }

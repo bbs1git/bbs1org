@@ -10,6 +10,7 @@ use app\optional\Setup;
 use app\optional\Ai;
 use app\optional\Mail;
 use app\optional\Http;
+use app\optional\Mcp;
 
 ini_set('display_errors', '0');
 error_reporting(E_ALL & ~E_NOTICE & ~E_WARNING);
@@ -379,6 +380,7 @@ function auth_cookie_secure(): bool
 }
 function app_cookie(string $name, string $value, int $expires, bool $httponly = true, bool $secure = true): void
 {
+    if (Mcp::active()) return;
     setcookie($name, $value, ['expires' => $expires, 'path' => '/', 'secure' => $secure && auth_cookie_secure(), 'httponly' => $httponly, 'samesite' => 'Lax']);
 }
 function auth_cookie_clear(): void
@@ -1497,6 +1499,7 @@ function json_response(array $data): never
         $assets = Plugin::plugin_assets_handles();
         if ($assets !== []) $data['assets'] = $assets;
     }
+    Mcp::intercept('json', $data);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
@@ -1511,6 +1514,7 @@ function err(string $message, int $status = 200, string $mode = 'auto', ?bool $l
     $status = $status > 0 ? $status : 200;
     $is_not_found = $status === 404;
     if ($log === true) debug_log_write($message);
+    Mcp::intercept('error', $message, $status);
     if ($status !== 200) http_response_code($status);
     if ($mode === 'auto') {
         if (ajax_request()) $mode = 'ajax';
@@ -1539,6 +1543,7 @@ function err(string $message, int $status = 200, string $mode = 'auto', ?bool $l
 }
 function go(string $u): never
 {
+    Mcp::intercept('redirect', $u);
     if (ajax_request()) json_response(['ok' => 1, 'redirect' => $u]);
     if (ob_get_level() > 0) ob_end_clean();
     header("Location: $u");
@@ -1546,6 +1551,7 @@ function go(string $u): never
 }
 function error_page(string $title, string $message, int $status = 200): never
 {
+    Mcp::intercept('error', trim($message) !== '' ? $message : $title, $status, ['title' => $title]);
     if ($status > 0) http_response_code($status);
     $message = trim($message);
     $body = '<div class="form-panel form-error-panel"><h2>' . h($title) . '</h2><p>' . h($message !== '' ? $message : $title) . '</p></div>';
@@ -2268,6 +2274,7 @@ function page_template(array $data): string
 }
 function page(string $title, string $body, array $seo = []): void
 {
+    Mcp::intercept('page', ['title' => $title, 'body' => $body, 'seo' => $seo]);
     $settings = settings_cache();
     $body = (string)hook('page.before_render', $body, page_ctx(['title' => $title]));
     $site_name = trim((string)$settings['site_name']) ?: 'FORUM';
@@ -2625,7 +2632,7 @@ function save_topic(): int
             q("UPDATE app_topics SET forum_id=?,title=?,body=?,reply_order=? WHERE id=?", [$fid, $title, $body, $reply_order, $topic_id]);
             topic_fts_sync($topic_id, $title, $body);
         });
-        fire('topic.after_save', ['id' => $topic_id, 'forum_id' => $fid, 'title' => $title, 'body' => $body, 'editing' => true]);
+        Mcp::fire('topic.after_save', ['id' => $topic_id, 'forum_id' => $fid, 'title' => $title, 'body' => $body, 'editing' => true], ['topic_id' => $topic_id]);
         return $topic_id;
     }
     if (!forum_group_allowed($forum, 'allow_post_groups')) err('无权限进行此操作');
@@ -2648,7 +2655,7 @@ function save_topic(): int
         create_topic_notifications($tid, $body, $author_id);
         return $tid;
     });
-    fire('topic.after_save', ['id' => $tid, 'forum_id' => $fid, 'title' => $title, 'body' => $body, 'user_id' => $author_id, 'editing' => false]);
+    Mcp::fire('topic.after_save', ['id' => $tid, 'forum_id' => $fid, 'title' => $title, 'body' => $body, 'user_id' => $author_id, 'editing' => false], ['topic_id' => $tid]);
     return $tid;
 }
 function save_reply(): array
@@ -2678,7 +2685,7 @@ function save_reply(): array
             q("UPDATE app_replies SET body=?,updated_at=? WHERE id=? AND topic_id=?", [$body, now(), $reply_id, $tid]);
             reply_fts_sync($reply_id, $body);
         });
-        fire('reply.after_save', ['id' => (int)$r['id'], 'topic_id' => (int)$r['topic_id'], 'body' => $body, 'editing' => true]);
+        Mcp::fire('reply.after_save', ['id' => (int)$r['id'], 'topic_id' => (int)$r['topic_id'], 'body' => $body, 'editing' => true], ['topic_id' => (int)$r['topic_id'], 'reply_id' => (int)$r['id']]);
         return ['topic_id' => (int)$r['topic_id'], 'reply_id' => (int)$r['id']];
     }
     $author = content_create_author('reply.create_author', ['body' => $body], ['topic_id' => $tid], ['body' => length_limit('reply_body', 'max')]);
@@ -2695,7 +2702,7 @@ function save_reply(): array
         create_reply_notifications($tid, $rid, $body, $author_id);
         return $rid;
     });
-    fire('reply.after_save', ['id' => $rid, 'topic_id' => $tid, 'body' => $body, 'user_id' => $author_id, 'editing' => false]);
+    Mcp::fire('reply.after_save', ['id' => $rid, 'topic_id' => $tid, 'body' => $body, 'user_id' => $author_id, 'editing' => false], ['topic_id' => $tid, 'reply_id' => $rid]);
     return ['topic_id' => $tid, 'reply_id' => $rid];
 }
 function content_delete_notify(array $row, bool $is_reply, int $topic_id = 0): void
