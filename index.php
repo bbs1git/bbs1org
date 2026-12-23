@@ -47,6 +47,7 @@ spl_autoload_register(static function (string $class_name): void {
     $class_file = APP_ROOT . '/' . str_replace('\\', '/', $class_name) . '.php';
     if (is_file($class_file)) require_once $class_file;
 });
+if (is_file(APP_ROOT . '/language/bootstrap.php')) require APP_ROOT . '/language/bootstrap.php';
 function app_db_config(string $file, string $data_dir): array
 {
     $config = is_file($file) ? include $file : [];
