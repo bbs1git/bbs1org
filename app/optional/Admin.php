@@ -275,14 +275,14 @@ final class Admin
             ['id' => 'settings-mail', 'title' => '邮件服务', 'desc' => '统一配置 SMTP、发件人与超时，插件邮件均从这里发送。', 'fields' => ['mail_host', 'mail_port', 'mail_secure', 'mail_username', 'mail_password', 'mail_clear_password', 'mail_from', 'mail_from_name', 'mail_reply_to', 'mail_timeout_seconds']],
         ];
         $section_html = '';
-        foreach ($sections as $index => $section) {
+        foreach ($sections as $section) {
             $section_id = (string)$section['id'];
             $section_fields = [];
             foreach ((array)$section['fields'] as $name) {
                 if (isset($fields[$name])) $section_fields[$name] = $fields[$name];
             }
             $section_html .= '<section class="settings-section" id="' . h($section_id) . '" aria-labelledby="' . h($section_id) . '-title">'
-                . '<div class="settings-section-head"><span class="settings-section-index">' . str_pad((string)($index + 1), 2, '0', STR_PAD_LEFT) . '</span><div><h2 id="' . h($section_id) . '-title">' . h((string)$section['title']) . '</h2><p>' . h((string)$section['desc']) . '</p></div></div>'
+                . '<div class="settings-section-head"><div><h2 id="' . h($section_id) . '-title">' . h((string)$section['title']) . '</h2><p>' . h((string)$section['desc']) . '</p></div></div>'
                 . '<div class="settings-fields">' . render_form_fields($section_fields, $settings) . '</div>'
                 . '</section>';
         }
@@ -290,12 +290,9 @@ final class Admin
             . '<div class="settings-page">'
             . '<div class="settings-content"><form id="site-settings-form" class="settings-form settings-main-form" method="post">' . form_token() . $section_html
             . '<div class="settings-savebar"><span>共 ' . count($sections) . ' 个设置分区，保存后立即生效。</span><button type="submit">保存全部设置</button></div></form>'
-            . '<section class="settings-section settings-section-tools" id="settings-tools" aria-labelledby="settings-tools-title"><div class="settings-section-head"><span class="settings-section-index">' . str_pad((string)(count($sections) + 1), 2, '0', STR_PAD_LEFT) . '</span><div><h2 id="settings-tools-title">维护与日志</h2><p>查看服务状态、执行测试、清理缓存与升级系统。</p></div></div>'
+            . '<section class="settings-section settings-section-tools" id="settings-tools" aria-labelledby="settings-tools-title"><div class="settings-section-head"><div><h2 id="settings-tools-title">维护与日志</h2><p>查看服务状态、执行测试、清理缓存与升级系统。</p></div></div>'
             . '<div class="settings-tool-grid">'
-            . '<h3 class="settings-tool-group-title">系统维护</h3>' . $maintenance_tools
-            . '<h3 class="settings-tool-group-title">AI 服务工具</h3>' . $ai_tools
-            . '<h3 class="settings-tool-group-title">邮件服务工具</h3>' . $mail_tools
-            . '<h3 class="settings-tool-group-title">HTTP 服务工具</h3>' . $http_tools
+            . $maintenance_tools . $ai_tools . $mail_tools . $http_tools
             . '</div>'
             . '</section></div></div>';
     }

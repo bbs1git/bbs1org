@@ -2719,22 +2719,6 @@ input[type=checkbox][checked]:not(:checked) {
     border-bottom: 1px solid var(--line-soft)
 }
 
-.settings-section-index {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-    background: var(--brand-soft);
-    color: var(--brand);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 800;
-    letter-spacing: .05em
-}
-
 .settings-section-head h2 {
     margin: 0;
     color: var(--text);
@@ -2796,18 +2780,6 @@ input[type=checkbox][checked]:not(:checked) {
     font-size: var(--font-size-sm)
 }
 
-.settings-tool-group-title {
-    grid-column: 1/-1;
-    margin: 4px 0 0;
-    color: var(--text);
-    font-size: var(--font-size-md);
-    line-height: 1.35
-}
-
-.settings-tool-group-title:first-child {
-    margin-top: 0
-}
-
 .settings-form textarea[name=header_html],.settings-form textarea[name=footer_html] {
     min-height: 120px;
     font-family: var(--font-mono);
@@ -2828,23 +2800,25 @@ input[type=checkbox][checked]:not(:checked) {
 
 .settings-tool-grid {
     display: grid;
-    grid-template-columns: repeat(2,minmax(0,1fr));
+    grid-template-columns: repeat(3,minmax(0,1fr));
     gap: 10px;
     margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line-soft);
     align-items: stretch
 }
 
 .settings-tool-card {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 10px;
-    align-content: space-between;
     min-height: 104px;
     padding: 12px;
     border: 1px solid var(--line-soft);
     border-radius: 7px;
     background: var(--bg)
+}
+
+.settings-tool-card > :last-child {
+    margin-top: auto
 }
 
 .settings-tool-card strong {
@@ -2916,6 +2890,10 @@ input[type=checkbox][checked]:not(:checked) {
     background: var(--bg)!important;
     color: var(--text-disabled)!important;
     cursor: not-allowed!important
+}
+
+.settings-tool-card > .settings-tool-action {
+    align-self: flex-start
 }
 
 .ai-log {
@@ -3223,6 +3201,12 @@ input[type=checkbox][checked]:not(:checked) {
 
     .settings-tool-grid {
         grid-template-columns: 1fr
+    }
+}
+
+@media (min-width:641px) and (max-width:900px) {
+    .settings-tool-grid {
+        grid-template-columns: repeat(2,minmax(0,1fr))
     }
 }
 
