@@ -16,6 +16,7 @@ bbs1 自带插件与积分系统，并提供 MCP（Model Context Protocol）服�
 - 支持用户组、版块权限、站点设置、注册控制、发帖限制和附件管理
 - 插件机制支持 Hook、路由、后台页面、资源合并、在线安装更新和统一计划任务
 - 站点设置、版块和用户组按需懒加载，数据库结构简单，负载能力强
+- 可选 APCu 共享内存缓存：缓存站点设置、版块/用户组/插件等常用元数据，后台一键启停；未安装 APCu 时自动降级，不影响运行
 - 支持 AJAX 交互和响应式布局，兼顾 PC 与移动端使用体验
 
 ## 环境
@@ -30,6 +31,7 @@ bbs1 自带插件与积分系统，并提供 MCP（Model Context Protocol）服�
 | MySQL | 8.0 及以上 | 通过 `pdo_mysql` 使用 |
 | PostgreSQL | 13 及以上 | 通过 `pdo_pgsql` 使用 |
 | Web 服务 | Nginx 或 Apache | Apache 需启用 PHP-FPM/模块及 URL 重写 |
+| APCu | 可选 | 启用后缓存站点设置及常用元数据；未安装自动降级 |
 
 使用 Docker 部署还需要 Docker Engine 24 及以上、Docker Compose v2 和 `unzip`。Docker Compose 当前配置使用 PHP `8.5-fpm`、MySQL `8.4`、PostgreSQL `18` 和 Nginx Alpine 镜像；源码运行时仍以 PHP `8.1+` 为最低要求。
 
