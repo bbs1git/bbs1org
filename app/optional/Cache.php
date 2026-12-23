@@ -73,6 +73,33 @@ final class Cache
         return 'bbs1.' . substr(hash('sha256', implode("\0", $identity)), 0, 32) . '.' . $name;
     }
 
+    private static function custom_key(string $namespace, string $name): string
+    {
+        $namespace = preg_replace('/[^a-zA-Z0-9_.-]/', '_', trim($namespace)) ?: 'custom';
+        $name = preg_replace('/[^a-zA-Z0-9_.:-]/', '_', trim($name)) ?: 'value';
+        return self::key('custom.' . $namespace . '.' . $name);
+    }
+
+    public static function get(string $namespace, string $name, mixed $default = null): mixed
+    {
+        if (!self::available_impl()) return $default;
+        $success = false;
+        $value = @apcu_fetch(self::custom_key($namespace, $name), $success);
+        return $success ? $value : $default;
+    }
+
+    public static function set(string $namespace, string $name, mixed $value, int $ttl = 300): bool
+    {
+        if (!self::available_impl()) return false;
+        return (bool)@apcu_store(self::custom_key($namespace, $name), $value, max(0, $ttl));
+    }
+
+    public static function delete(string $namespace, string $name): bool
+    {
+        if (!self::available_impl()) return false;
+        return (bool)@apcu_delete(self::custom_key($namespace, $name));
+    }
+
     public static function settings_read(): ?array
     {
         if (!self::available_impl()) return null;
