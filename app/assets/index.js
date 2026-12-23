@@ -120,6 +120,27 @@ const modal = document.getElementById("notify-modal");
 const modalBody = document.getElementById("notify-modal-body");
 const modalTitle = document.getElementById("notify-modal-title");
 let confirmResolve = null;
+const modalBottomOffset = () => {
+    if (!modal || window.innerHeight <= 0) return 0;
+    let height = 0;
+    const probeY = Math.max(0, window.innerHeight - 1);
+    for (const element of document.elementsFromPoint(window.innerWidth / 2, probeY)) {
+        if (!(element instanceof Element) || modal.contains(element)) continue;
+        const style = getComputedStyle(element);
+        if (style.position !== "fixed") continue;
+        const rect = element.getBoundingClientRect();
+        if (rect.height < 24 || rect.width < window.innerWidth * 0.9) continue;
+        if (rect.top >= window.innerHeight || rect.bottom < window.innerHeight - 2) continue;
+        height = Math.max(height, rect.height);
+    }
+    return height;
+};
+const syncModalBottomOffset = () => {
+    if (!modal) return;
+    const height = modalBottomOffset();
+    if (height > 0) modal.style.setProperty("--modal-bottom-offset", `${height}px`);
+    else modal.style.removeProperty("--modal-bottom-offset");
+};
 const closeModal = () => {
     if (confirmResolve) {
         const resolve = confirmResolve;
@@ -133,9 +154,21 @@ const openModal = (title, html) => {
     if (!modal || !modalBody) return;
     if (modalTitle) modalTitle.textContent = title;
     modalBody.innerHTML = html;
+    syncModalBottomOffset();
     modal.hidden = false;
     modalBody.querySelector("[autofocus]")?.focus();
 };
+if (modal) {
+    modal.addEventListener("click", event => {
+        if (event.target === modal) event.stopImmediatePropagation();
+    }, true);
+}
+window.addEventListener("resize", () => {
+    if (modal && !modal.hidden) syncModalBottomOffset();
+});
+window.visualViewport?.addEventListener("resize", () => {
+    if (modal && !modal.hidden) syncModalBottomOffset();
+});
 const mobileMenu = document.getElementById("mobile-menu");
 const mobileMenuOpen = document.querySelector("[data-mobile-menu-open]");
 const closeMobileMenu = () => {
@@ -222,6 +255,7 @@ const _openModalBox = (title, fallback, builderFn) => new Promise(resolve => {
     ok.className = "danger";
     const focusEl = builderFn(box, cancel, ok);
     modalBody.appendChild(box);
+    syncModalBottomOffset();
     modal.hidden = false;
     focusEl.focus();
     if (focusEl === ok || focusEl === cancel) return;

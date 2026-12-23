@@ -1103,10 +1103,11 @@ h3 {
     position: fixed;
     inset: 0;
     z-index: 40;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 16px;
+    padding: 16px 16px calc(16px + var(--modal-bottom-offset, env(safe-area-inset-bottom, 0px)));
     background: var(--backdrop)
 }
 
@@ -1115,9 +1116,12 @@ h3 {
 }
 
 .modal-panel {
+    display: flex;
+    flex-direction: column;
     width: min(460px,100%);
-    max-height: calc(100vh - 32px);
-    overflow: auto;
+    max-height: calc(100vh - 32px - var(--modal-bottom-offset, env(safe-area-inset-bottom, 0px)));
+    max-height: calc(100dvh - 32px - var(--modal-bottom-offset, env(safe-area-inset-bottom, 0px)));
+    overflow: hidden;
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -1126,6 +1130,7 @@ h3 {
 
 .modal-head {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
@@ -1155,7 +1160,12 @@ h3 {
 }
 
 .modal-body {
-    padding: 14px
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 14px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch
 }
 
 .confirm-box {
