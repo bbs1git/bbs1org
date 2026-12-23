@@ -181,6 +181,11 @@ final class Admin
             set_flash('OPcache已清理');
             go(admin_url(['tab' => 'settings']));
         }
+        if (isset($_POST['apcu_action'])) {
+            Cache::set_enabled((string)$_POST['apcu_action'] === 'enable');
+            set_flash((string)$_POST['apcu_action'] === 'enable' ? 'APCu已启用' : 'APCu已停用');
+            go(admin_url(['tab' => 'settings']));
+        }
         self::save_settings();
         go(admin_url(['tab' => 'settings']));
     }
@@ -243,7 +248,12 @@ final class Admin
             'mail_reply_to' => ['label' => '系统回复邮箱', 'type' => 'email', 'required' => false, 'help' => '收件人点击回复时使用的地址；留空则不额外设置。'],
             'mail_timeout_seconds' => ['label' => '邮件连接超时（秒）', 'type' => 'number', 'min' => 3, 'max' => 120, 'help' => '默认 15 秒。'],
         ];
-        $maintenance_tools = '<div class="settings-tool-card"><div><strong>清理 OPcache</strong><span>刷新已编译脚本缓存，适合代码更新后手动触发。</span></div>' . post_action_form(admin_url(['tab' => 'settings']), '清理', ['clear_opcache' => '1'], 'settings-tool-action') . '</div>';
+        $maintenance_tools = '<div class="settings-tool-card"><div><strong>清理 OPcache</strong><span>刷新已编译脚本缓存，适合代码更新后手动触发。</span><span>' . h(Cache::usage_summary('opcache')) . '</span></div>' . post_action_form(admin_url(['tab' => 'settings']), '清理', ['clear_opcache' => '1'], 'settings-tool-action') . '</div>';
+        $apcu_supported = Cache::supported();
+        $apcu_enabled = Cache::available();
+        $apcu_status = $apcu_enabled ? '当前已启用' : ($apcu_supported ? '当前已停用' : 'PHP环境未提供 APCu');
+        $apcu_action = $apcu_supported ? post_action_form(admin_url(['tab' => 'settings']), $apcu_enabled ? '停用' : '启用', ['apcu_action' => $apcu_enabled ? 'disable' : 'enable'], 'settings-tool-action') : '';
+        $maintenance_tools .= '<div class="settings-tool-card"><div><strong>APCu缓存</strong><span>' . h($apcu_status) . '，用于缓存站点设置及常用元数据。</span><span>' . h(Cache::usage_summary('apcu')) . '</span></div>' . $apcu_action . '</div>';
         if ((string)($settings['debug_mode'] ?? '0') === '1') $maintenance_tools .= '<div class="settings-tool-card"><div><strong>Debug 日志</strong><span>' . h(DEBUG_LOG_FILE) . '</span></div><div class="settings-tool-actions">' . post_action_form(admin_url(['tab' => 'settings']), '清空', ['debug_log_action' => 'clear'], 'settings-tool-action', '确定清空Debug日志？') . '<a class="settings-tool-action" href="' . h(admin_url(['tab' => 'settings', 'debug_log' => 'view'])) . '" target="_blank">查看</a></div></div>';
         $update_state = is_file(UPDATE_STATE_FILE) ? json_decode((string)file_get_contents(UPDATE_STATE_FILE), true) : [];
         $update_sha = is_array($update_state) ? (string)($update_state['sha'] ?? '') : '';
