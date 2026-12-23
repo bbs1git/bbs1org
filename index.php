@@ -11,6 +11,7 @@ use app\optional\Ai;
 use app\optional\Mail;
 use app\optional\Http;
 use app\optional\Mcp;
+use app\optional\Cache;
 
 ini_set('display_errors', '0');
 error_reporting(E_ALL & ~E_NOTICE & ~E_WARNING);
@@ -502,7 +503,12 @@ function default_settings(): array
 }
 function settings_cache(): array
 {
-    return $GLOBALS['__settings_cache'] ??= q('SELECT name,value FROM app_settings')->fetchAll(PDO::FETCH_KEY_PAIR) + default_settings();
+    if (isset($GLOBALS['__settings_cache'])) return $GLOBALS['__settings_cache'];
+    $cached = Cache::settings_read();
+    if (is_array($cached)) return $GLOBALS['__settings_cache'] = $cached;
+    $settings = q('SELECT name,value FROM app_settings')->fetchAll(PDO::FETCH_KEY_PAIR) + default_settings();
+    Cache::settings_store($settings);
+    return $GLOBALS['__settings_cache'] = $settings;
 }
 function setting(string $key, string $default = ''): string
 {
@@ -573,6 +579,7 @@ function save_settings_values(array $values): void
     if (is_array($GLOBALS['__settings_cache'] ?? null)) {
         foreach ($values as $name => $value) $GLOBALS['__settings_cache'][(string)$name] = (string)$value;
     }
+    Cache::settings_sync($values, is_array($GLOBALS['__settings_cache'] ?? null) ? $GLOBALS['__settings_cache'] : null);
     foreach (array_keys($values) as $name) {
         if (str_starts_with((string)$name, 'plugin_')) {
             plugin_runtime_cache_reset();
@@ -582,7 +589,8 @@ function save_settings_values(array $values): void
 }
 function settings_rows_cache(string $key, string $sql, bool $refresh): array
 {
-    $rows = $refresh ? null : json_decode(setting($key), true);
+    $raw = setting($key);
+    $rows = Cache::json_read($key, $raw, $refresh) ?? ($refresh ? null : json_decode($raw, true));
     if (is_array($rows)) return $rows;
     $rows = q($sql)->fetchAll();
     save_settings_values([$key => json_encode($rows, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);

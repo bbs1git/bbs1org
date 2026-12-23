@@ -348,6 +348,7 @@ final class Setup
         $settings['software_terms_accepted_at'] = (string)now();
         $stmt = $db->prepare(app_db_upsert_sql($driver, 'app_settings', ['name', 'value'], ['name']));
         foreach ($settings as $name => $value) $stmt->execute([$name, $value]);
+        Cache::settings_clear();
         $admin_pass = $admin_password;
         $welcome_ts = now();
         $db->prepare("INSERT INTO app_users(username,password,email,bio,avatar_style,avatar_seed,group_id,last_post_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)")->execute([$admin_username, password_hash($admin_pass, PASSWORD_DEFAULT), $admin_email, '站点管理员', '', '', 1, $welcome_ts, $welcome_ts]);
@@ -957,6 +958,7 @@ final class Setup
             q("DELETE FROM app_settings WHERE name IN (" . sql_marks(count($delete)) . ")", $delete);
             db_row_cache_clear();
             if (is_array($GLOBALS['__settings_cache'] ?? null)) foreach ($delete as $name) unset($GLOBALS['__settings_cache'][$name]);
+            Cache::settings_clear();
         }
         return $count;
     }
@@ -1002,6 +1004,7 @@ final class Setup
                 }
             }
             $db->exec("DELETE FROM app_settings WHERE name IN ('mysql_search_index_topics_title','mysql_search_index_topics_body','mysql_search_index_replies_body')");
+            Cache::settings_clear();
             $topics_table = 'app_topics';
             $topic_columns = app_db_columns($db, db_driver(), $topics_table);
             if (isset($topic_columns['updated_at'])) {
@@ -1578,6 +1581,7 @@ final class Setup
     public static function migrate_refresh_caches(): void
     {
         unset($GLOBALS['__settings_cache']);
+        Cache::settings_clear();
         forums_cache(true);
         groups_cache(true);
         save_settings_values(['plugin_sync_pending' => '1']);

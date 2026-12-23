@@ -52,7 +52,8 @@ final class Plugin
 
     public static function plugin_runtime_cache_rows(bool $refresh = false): array
     {
-        $rows = $refresh ? null : json_decode(setting('cache_plugins'), true);
+        $raw = setting('cache_plugins');
+        $rows = Cache::json_read('cache_plugins', $raw, $refresh) ?? ($refresh ? null : json_decode($raw, true));
         if (is_array($rows) && self::plugin_runtime_cache_rows_valid($rows)) return $rows;
         $rows = [];
         foreach (q("SELECT id,name,version,file,manifest_json,config_json,entries_json FROM app_plugins WHERE enabled=1 ORDER BY id")->fetchAll() as $row) {
